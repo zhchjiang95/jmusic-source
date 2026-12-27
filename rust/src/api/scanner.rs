@@ -248,16 +248,21 @@ pub fn update_song_metadata(
     Ok(())
 }
 
-/// 读取文件中嵌入的封面图
+/// 读取文件中嵌入的封面图（优先取主封面 CoverFront，不存在时回退到首张图片）
 #[flutter_rust_bridge::frb]
 pub fn read_embedded_cover(file_path: String) -> Option<Vec<u8>> {
+    use lofty::picture::PictureType;
     use std::path::Path;
 
     let path = Path::new(&file_path);
     let tagged_file = Probe::open(path).ok()?.read().ok()?;
     let tag = tagged_file.primary_tag().or_else(|| tagged_file.first_tag())?;
 
-    tag.pictures().first().map(|pic| pic.data().to_vec())
+    tag.pictures()
+        .iter()
+        .find(|pic| pic.pic_type() == PictureType::CoverFront)
+        .or_else(|| tag.pictures().first())
+        .map(|pic| pic.data().to_vec())
 }
 
 /// 读取文件中嵌入的歌词文本
@@ -323,9 +328,9 @@ fn save_all_metadata_impl(
     tag.set_artist(artist.clone());
     tag.set_album(album.clone());
 
-    // 歌词（先移除旧歌词，确保新歌词替换生效而非追加）
-    tag.remove_key(&ItemKey::Lyrics);
+    // 歌词：仅在显式传入 lyrics_text 时才更新；None 表示保留文件原有歌词不变
     if let Some(lrc) = &lyrics_text {
+        tag.remove_key(&ItemKey::Lyrics);
         if !lrc.trim().is_empty() {
             tag.insert(TagItem::new(ItemKey::Lyrics, ItemValue::Text(lrc.clone())));
         }
@@ -378,5 +383,93 @@ pub fn delete_song_file(file_path: String) -> Result<(), String> {
     save_library(&library)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 构造一个最小合法 WAV 文件写入临时路径（带静音采样），用于测试 lofty 标签读写
+    fn create_temp_wav(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join("jmusic_metadata_tests");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(name);
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        for _ in 0..441 {
+            writer.write_sample(0i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        path
+    }
+
+    #[test]
+    fn updating_cover_preserves_existing_lyrics_and_vice_versa() {
+        let wav_path = create_temp_wav("preserve_lyrics_and_cover.wav");
+        let path_str = wav_path.to_string_lossy().to_string();
+
+        // 1. 先仅导入歌词
+        let lrc = "[00:01.00]第一句歌词\n[00:05.00]第二句歌词".to_string();
+        save_all_metadata_impl(
+            path_str.clone(),
+            "测试歌名".to_string(),
+            "测试歌手".to_string(),
+            "测试专辑".to_string(),
+            Some(lrc.clone()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(read_embedded_lyrics(path_str.clone()).as_deref(), Some(lrc.as_str()));
+
+        // 2. 再仅导入专辑图（lyrics_text = None），原有歌词不得被清除
+        let fake_png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        save_all_metadata_impl(
+            path_str.clone(),
+            "测试歌名".to_string(),
+            "测试歌手".to_string(),
+            "测试专辑".to_string(),
+            None,
+            Some(fake_png.clone()),
+        )
+        .unwrap();
+        assert_eq!(
+            read_embedded_lyrics(path_str.clone()).as_deref(),
+            Some(lrc.as_str()),
+            "导入专辑图后原有歌词不应被清除"
+        );
+        assert_eq!(
+            read_embedded_cover(path_str.clone()).as_deref(),
+            Some(fake_png.as_slice()),
+            "导入的专辑图应当成功保留"
+        );
+
+        // 3. 再次更新歌词（cover_data = None），原有专辑图不得被清除
+        let new_lrc = "[00:02.00]更新后的歌词".to_string();
+        save_all_metadata_impl(
+            path_str.clone(),
+            "测试歌名".to_string(),
+            "测试歌手".to_string(),
+            "测试专辑".to_string(),
+            Some(new_lrc.clone()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            read_embedded_lyrics(path_str.clone()).as_deref(),
+            Some(new_lrc.as_str())
+        );
+        assert_eq!(
+            read_embedded_cover(path_str.clone()).as_deref(),
+            Some(fake_png.as_slice()),
+            "更新歌词后原有专辑图不应被清除"
+        );
+
+        let _ = std::fs::remove_file(&wav_path);
+    }
 }
 

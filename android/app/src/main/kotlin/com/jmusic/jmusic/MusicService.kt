@@ -34,6 +34,7 @@ class MusicService : Service() {
     private var currentArtist: String = ""
     private var currentAlbum: String = ""
     private var durationMs: Long = 0
+    private var currentSpeed: Float = 1.0f
     private var isForeground: Boolean = false
 
     // 频谱分析器
@@ -143,6 +144,10 @@ class MusicService : Service() {
             start()
             durationMs = duration.toLong()
         }
+        // 切歌后恢复当前倍速（保持原音调不变）
+        if (currentSpeed != 1.0f) {
+            applyPlaybackSpeed()
+        }
         startVisualizer()
         updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
         showNotification()
@@ -183,6 +188,39 @@ class MusicService : Service() {
 
     fun setVolume(volume: Float) {
         mediaPlayer?.setVolume(volume, volume)
+    }
+
+    /**
+     * 设置播放速度（0.5 ~ 2.0），通过 PlaybackParams 锁定 pitch = 1.0f 实现纯变速不变调
+     */
+    fun setSpeed(speed: Float) {
+        currentSpeed = speed.coerceIn(0.5f, 2.0f)
+        applyPlaybackSpeed()
+        val state = if (mediaPlayer?.isPlaying == true) {
+            PlaybackStateCompat.STATE_PLAYING
+        } else {
+            PlaybackStateCompat.STATE_PAUSED
+        }
+        updatePlaybackState(state)
+    }
+
+    private fun applyPlaybackSpeed() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val player = mediaPlayer ?: return
+            try {
+                val wasPlaying = player.isPlaying
+                val params = player.playbackParams
+                params.speed = currentSpeed
+                params.pitch = 1.0f // 强制保持原始音调不变
+                player.playbackParams = params
+                // MediaPlayer 在暂停状态下设置 speed > 0 可能自动恢复播放，需维持原暂停状态
+                if (!wasPlaying && player.isPlaying) {
+                    player.pause()
+                }
+            } catch (e: Exception) {
+                Log.w("MusicService", "设置播放速度失败: ${e.message}")
+            }
+        }
     }
 
     fun getCurrentPosition(): Int = mediaPlayer?.currentPosition ?: 0
@@ -338,7 +376,7 @@ class MusicService : Service() {
 
     private fun updatePlaybackState(state: Int) {
         val position = mediaPlayer?.currentPosition?.toLong() ?: 0L
-        val playbackSpeed = if (state == PlaybackStateCompat.STATE_PLAYING) 1.0f else 0.0f
+        val playbackSpeed = if (state == PlaybackStateCompat.STATE_PLAYING) currentSpeed else 0.0f
 
         val stateBuilder = PlaybackStateCompat.Builder()
             .setActions(

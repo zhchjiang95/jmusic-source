@@ -16,6 +16,7 @@ import 'package:jmusic/providers/webdav_provider.dart';
 import 'package:jmusic/services/listening_calendar_service.dart';
 import 'package:jmusic/services/play_history_service.dart';
 import 'package:jmusic/services/achievement_service.dart';
+import 'package:jmusic/services/cover_cache_service.dart';
 import 'package:jmusic/providers/playback_speed.dart';
 
 /// 播放模式枚举
@@ -412,15 +413,21 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
   }
 
-  /// 开始定时更新播放进度（100ms 周期，提供细腻平滑的进度与歌词响应）
+  /// 开始定时更新播放进度（100ms 周期，按当前播放倍速精确推进，提供细腻平滑的进度与歌词响应）
   void _startPositionTimer() {
     _positionTimer?.cancel();
     int tickCount = 0;
+    // 浮点毫秒残差累积，避免如 1.15x / 0.75x 等倍速下的取整漂移
+    double fractionalMs = 0.0;
     _positionTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
       // seek 期间跳过更新，防止覆盖用户设置的新位置
       if (_isSeeking) return;
       if (state.isPlaying && state.currentSong != null) {
-        final newPos = state.position + const Duration(milliseconds: 100);
+        final speed = ref.read(playbackSpeedProvider);
+        final rawDelta = 100.0 * speed + fractionalMs;
+        final deltaMs = rawDelta.floor();
+        fractionalMs = rawDelta - deltaMs;
+        final newPos = state.position + Duration(milliseconds: deltaMs);
 
         // A-B 复读循环：到达 B 点时自动跳回 A 点
         if (state.abLoopState == ABLoopState.active &&
@@ -897,20 +904,33 @@ class PlayerNotifier extends Notifier<PlayerState> {
     PlayHistoryService.instance.save();
   }
 
-  /// 更新当前播放歌曲的元数据和歌词（主要用于导入歌词后的实时同步）
-  void updateCurrentSongLyrics({required Song song, String? lyricsText}) {
+  /// 更新当前播放歌曲的元数据、歌词与封面（主要用于导入歌词或修改专辑图后的实时同步）
+  ///
+  /// - [lyricsText] 为 `null` 时保留当前歌词不变；传入空字符串时清空歌词；传入非空文本时重新解析并更新。
+  /// - [coverData] 为 `null` 时保留当前封面不变；非空时同步更新封面。
+  void updateCurrentSongLyrics({
+    required Song song,
+    String? lyricsText,
+    Uint8List? coverData,
+  }) {
     if (state.currentSong?.filePath != song.filePath) return;
 
     Lyrics? lyrics;
-    if (lyricsText != null && lyricsText.isNotEmpty) {
-      lyrics = rust_metadata.parseLrcText(lrcText: lyricsText);
+    bool clearLyrics = false;
+    if (lyricsText != null) {
+      if (lyricsText.isNotEmpty) {
+        lyrics = rust_metadata.parseLrcText(lrcText: lyricsText);
+      } else {
+        clearLyrics = true;
+      }
     }
 
     state = state.copyWith(
       currentSong: song,
       lyrics: lyrics,
       lrcText: lyricsText,
-      clearLyrics: lyrics == null,
+      clearLyrics: clearLyrics,
+      coverData: coverData,
     );
 
     // 同步更新原生窗口和托盘标题
@@ -1034,6 +1054,8 @@ class LibraryNotifier extends Notifier<LibraryState> {
     String? lyricsText,
     List<int>? coverData,
   }) async {
+    final coverBytes = coverData != null ? Uint8List.fromList(coverData) : null;
+
     // 调用 Rust 端写入文件标签并更新 library.json
     await rust_scanner.saveAllMetadata(
       filePath: song.filePath,
@@ -1041,8 +1063,17 @@ class LibraryNotifier extends Notifier<LibraryState> {
       artist: song.artist,
       album: song.album,
       lyricsText: lyricsText,
-      coverData: coverData != null ? Uint8List.fromList(coverData) : null,
+      coverData: coverBytes,
     );
+
+    // 若更新了专辑图，同步刷新本地磁盘封面缓存，确保歌单/专辑视图即时显示新封面
+    if (coverData != null && coverData.isNotEmpty) {
+      await CoverCacheService.instance.saveCoverBytes(
+        album: song.album,
+        artist: song.artist,
+        bytes: coverData,
+      );
+    }
 
     // 更新本地状态（song已经是更新好基本信息的对象）
     final updatedSongs = state.songs.map((s) {
@@ -1057,13 +1088,14 @@ class LibraryNotifier extends Notifier<LibraryState> {
     // 同步到播放列表
     ref.read(playerProvider.notifier).setPlaylist(updatedSongs);
 
-    // 如果当前正在播放这首歌，同步更新播放器状态
+    // 如果当前正在播放这首歌，同步更新播放器状态（未传歌词/封面时保留原值不清空）
     final playerNotifier = ref.read(playerProvider.notifier);
     final playerState = ref.read(playerProvider);
     if (playerState.currentSong?.filePath == song.filePath) {
       playerNotifier.updateCurrentSongLyrics(
         song: song,
         lyricsText: lyricsText,
+        coverData: coverBytes,
       );
     }
   }

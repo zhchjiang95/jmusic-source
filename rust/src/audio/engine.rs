@@ -1,11 +1,12 @@
 use rodio::{OutputStream, Sink};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
 
 use super::source::SeekableSource;
 use super::spectrum::{spawn_worker, SpectrumAnalyzer};
+use super::time_stretch::{PitchPreservingSource, MAX_SPEED, MIN_SPEED};
 
 /// 音频引擎命令
 enum AudioCommand {
@@ -21,8 +22,6 @@ enum AudioCommand {
     SetVolume(f32),
     /// 获取音量
     GetVolume(mpsc::Sender<f32>),
-    /// 设置播放速度（0.5~2.0）
-    SetSpeed(f32),
     /// 跳转到指定位置（秒）
     Seek(f64, mpsc::Sender<Result<(), String>>),
     /// 检查是否播放完毕
@@ -35,6 +34,8 @@ enum AudioCommand {
 pub struct AudioEngine {
     cmd_tx: mpsc::Sender<AudioCommand>,
     analyzer: Arc<SpectrumAnalyzer>,
+    /// 当前目标播放速度（f32 位表示，供变速不变调音频源无锁实时读取）
+    speed_bits: Arc<AtomicU32>,
     shutdown: Arc<AtomicBool>,
     _worker: Option<thread::JoinHandle<()>>,
 }
@@ -47,9 +48,11 @@ impl AudioEngine {
 
         // 创建频谱分析器和 worker 线程
         let analyzer = SpectrumAnalyzer::new();
+        let speed_bits = Arc::new(AtomicU32::new(1.0f32.to_bits()));
         let shutdown = Arc::new(AtomicBool::new(false));
         let worker = spawn_worker(analyzer.clone(), shutdown.clone());
         let analyzer_for_thread = analyzer.clone();
+        let speed_bits_for_thread = speed_bits.clone();
 
         // 启动音频专用线程
         thread::spawn(move || {
@@ -66,13 +69,16 @@ impl AudioEngine {
             let mut current_file: Option<String> = None;
             let _stream = stream; // 保持存活
             let analyzer = analyzer_for_thread;
+            let speed_bits = speed_bits_for_thread;
 
             // 处理命令循环
             while let Ok(cmd) = cmd_rx.recv() {
                 match cmd {
                     AudioCommand::Play(file_path, reply) => {
                         let result = (|| -> Result<(), String> {
-                            let source = SeekableSource::new(&file_path)?
+                            // 使用 WSOLA 变速不变调包装音频源，并把变速后的 PCM 推送给频谱分析器
+                            let raw_source = SeekableSource::new(&file_path)?;
+                            let source = PitchPreservingSource::new(raw_source, speed_bits.clone())
                                 .with_analyzer(analyzer.clone());
 
                             // 停止当前播放
@@ -116,11 +122,6 @@ impl AudioEngine {
                             s.set_volume(vol.clamp(0.0, 1.0));
                         }
                     }
-                    AudioCommand::SetSpeed(speed) => {
-                        if let Some(s) = &sink {
-                            s.set_speed(speed.clamp(0.25, 3.0));
-                        }
-                    }
                     AudioCommand::GetVolume(reply) => {
                         let vol = sink.as_ref().map(|s| s.volume()).unwrap_or(1.0);
                         let _ = reply.send(vol);
@@ -140,9 +141,11 @@ impl AudioEngine {
                             }
 
                             // 重新打开文件，用 symphonia 直接 seek（容器级高效跳转）
-                            let mut source = SeekableSource::new(&file_path)?;
-                            source.seek(pos)?;
-                            let source = source.with_analyzer(analyzer.clone());
+                            let mut raw_source = SeekableSource::new(&file_path)?;
+                            raw_source.seek(pos)?;
+                            // 复用同一 speed_bits，确保 seek 后自动保持当前变速不变调状态
+                            let source = PitchPreservingSource::new(raw_source, speed_bits.clone())
+                                .with_analyzer(analyzer.clone());
 
                             // 创建新 Sink 从 seek 位置播放
                             let new_sink = Sink::try_new(&stream_handle)
@@ -176,6 +179,7 @@ impl AudioEngine {
         Ok(Self {
             cmd_tx,
             analyzer,
+            speed_bits,
             shutdown,
             _worker: Some(worker),
         })
@@ -215,9 +219,14 @@ impl AudioEngine {
         let _ = self.cmd_tx.send(AudioCommand::SetVolume(volume));
     }
 
-    /// 设置播放速度（0.5 ~ 2.0）
+    /// 设置播放速度（0.5 ~ 2.0，纯变速不变调，无锁实时生效且跨切歌/Seek 保持）
     pub fn set_speed(&self, speed: f32) {
-        let _ = self.cmd_tx.send(AudioCommand::SetSpeed(speed));
+        let clamped = if speed.is_finite() && speed > 0.0 {
+            speed.clamp(MIN_SPEED, MAX_SPEED)
+        } else {
+            1.0
+        };
+        self.speed_bits.store(clamped.to_bits(), Ordering::Relaxed);
     }
 
     /// 获取当前音量

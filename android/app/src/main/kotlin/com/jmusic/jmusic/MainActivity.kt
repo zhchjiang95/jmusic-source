@@ -121,6 +121,11 @@ class MainActivity : FlutterActivity() {
                     musicService?.setVolume(vol)
                     result.success(null)
                 }
+                "setSpeed" -> {
+                    val speed = arg.toFloatOrNull() ?: 1.0f
+                    musicService?.setSpeed(speed)
+                    result.success(null)
+                }
                 "getPosition" -> {
                     val pos = musicService?.getCurrentPosition() ?: 0
                     result.success(pos)
