@@ -52,12 +52,12 @@
 
 |             全屏歌词              |            桌面悬浮歌词（Windows）             |
 | :-------------------------------: | :--------------------------------------------: |
-| ![全屏歌词](screenshots/fullscreen-lyrics.png) | ![桌面歌词](screenshots/desktop-lyrics.png) |
+| ![全屏歌词](screenshots/fullscreen-lyrics.png) | ![桌面歌词](screenshots/desktop-lyrics.jpeg) |
 
 ### macOS 菜单栏歌词
 
 <p align="center">
-  <img src="screenshots/menubar-lyrics.png" alt="macOS 菜单栏歌词" width="600" />
+  <img src="screenshots/menubar-lyrics.jpeg" alt="macOS 菜单栏歌词" width="600" />
 </p>
 
 ### A-B 复读 & 歌词编辑器
@@ -66,17 +66,11 @@
 | :-----------------------------------: | :----------------------------------------: |
 | ![A-B复读](screenshots/ab-loop.png) | ![歌词编辑器](screenshots/lyrics-editor.png) |
 
-### 听歌报告与远程控制
+### iOS APP界面
 
-|             报告总览              |             Web 遥控              |
-| :-------------------------------: | :---------------------------------: |
-| ![报告总览](screenshots/report-overview.png) | ![TOP5](screenshots/web-remote.png) |
-
-### 听歌报告与变速播放
-
-|             定时关闭              |             变速播放              |
-| :-------------------------------: | :---------------------------------: |
-| ![报告总览](screenshots/timed-shutdown.png) | ![TOP5](screenshots/variable-speed-playback.png) |
+|             主页 / 歌曲库              |             播放页              |            歌词页              |
+| :-------------------------------: | :---------------------------------: | :---------------------------------: |
+| ![报告总览](screenshots/ios-home.jpeg) | ![TOP5](screenshots/ios-player.jpeg) | ![TOP5](screenshots/ios-lyrics.jpeg) |
 
 ## 🏗️ 技术架构
 
