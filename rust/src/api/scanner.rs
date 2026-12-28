@@ -20,16 +20,31 @@ fn is_audio_file(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-/// 扫描指定目录中的音乐文件
+/// 扫描指定目录中的音乐文件（自动跳过隐藏目录及 webdav_cache 内部缓存目录）
 #[flutter_rust_bridge::frb]
 pub fn scan_music_directory(dir_path: String) -> Result<Vec<Song>, String> {
     let mut songs = Vec::new();
+    let root = std::path::Path::new(&dir_path);
 
-    for entry in WalkDir::new(&dir_path)
+    let walker = WalkDir::new(&dir_path)
         .follow_links(true)
         .into_iter()
-        .filter_map(|e| e.ok())
-    {
+        .filter_entry(|entry| {
+            // 始终保留根目录本身，跳过内部隐藏目录（如 .jmusic）及 webdav_cache 缓存目录
+            if entry.path() == root {
+                return true;
+            }
+            if entry.file_type().is_dir() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if name.starts_with('.') || name == "webdav_cache" {
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+
+    for entry in walker.filter_map(|e| e.ok()) {
         let path = entry.path();
 
         if !path.is_file() || !is_audio_file(path) {
@@ -47,6 +62,26 @@ pub fn scan_music_directory(dir_path: String) -> Result<Vec<Song>, String> {
     Ok(songs)
 }
 
+/// 获取文件创建时间戳（Unix 秒）；若平台/文件系统不支持创建时间则降级为最后修改时间
+fn file_creation_timestamp(metadata: &std::fs::Metadata) -> u64 {
+    metadata
+        .created()
+        .or_else(|_| metadata.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 按文件创建时间降序排列（最近创建的排在最前；同秒按标题升序稳定兜底）
+fn sort_songs_by_newest(songs: &mut [Song]) {
+    songs.sort_by(|a, b| {
+        b.modified_at
+            .cmp(&a.modified_at)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+}
+
 /// 解析单个音频文件的元数据
 fn parse_audio_file(path: &std::path::Path) -> Result<Song, String> {
     let file_path = path
@@ -54,17 +89,12 @@ fn parse_audio_file(path: &std::path::Path) -> Result<Song, String> {
         .ok_or("无效的文件路径")?
         .to_string();
 
-    // 获取文件元信息
+    // 获取文件元信息（优先读取创建时间，不支持时降级为修改时间）
     let metadata = std::fs::metadata(path)
         .map_err(|e| format!("读取文件元数据失败: {}", e))?;
 
     let file_size = metadata.len();
-    let modified_at = metadata
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let modified_at = file_creation_timestamp(&metadata);
 
     // 获取文件格式
     let format = path
@@ -143,15 +173,21 @@ pub fn scan_and_update_library(dir_path: String) -> Result<Library, String> {
         }
     });
 
-    // 合并：以文件路径为唯一标识
-    let existing_paths: std::collections::HashSet<String> =
-        library.songs.iter().map(|s| s.file_path.clone()).collect();
+    // 合并：以文件路径为唯一标识；已存在的歌曲同步刷新最新文件创建时间戳
+    let mut new_map: std::collections::HashMap<String, Song> = new_songs
+        .into_iter()
+        .map(|s| (s.file_path.clone(), s))
+        .collect();
 
-    for song in new_songs {
-        if !existing_paths.contains(&song.file_path) {
-            library.songs.push(song);
+    for existing in &mut library.songs {
+        if let Some(refreshed) = new_map.remove(&existing.file_path) {
+            existing.modified_at = refreshed.modified_at;
         }
     }
+    library.songs.extend(new_map.into_values());
+
+    // 按文件创建时间降序排序（最近的排在最前）
+    sort_songs_by_newest(&mut library.songs);
 
     // 记录扫描目录
     if !library.scan_dirs.contains(&dir_path) {
@@ -174,7 +210,8 @@ pub fn scan_and_update_library(dir_path: String) -> Result<Library, String> {
 #[flutter_rust_bridge::frb]
 pub fn scan_and_replace_library(dir_path: String) -> Result<Library, String> {
     // 扫描新目录
-    let new_songs = scan_music_directory(dir_path.clone())?;
+    let mut new_songs = scan_music_directory(dir_path.clone())?;
+    sort_songs_by_newest(&mut new_songs);
 
     let mut library = Library::new();
     library.songs = new_songs;
@@ -190,10 +227,20 @@ pub fn scan_and_replace_library(dir_path: String) -> Result<Library, String> {
     Ok(library)
 }
 
-/// 获取当前歌曲库
+/// 获取当前歌曲库（刷新本地文件真实创建时间并按最新优先排序）
 #[flutter_rust_bridge::frb(sync)]
 pub fn get_library() -> Library {
-    load_library()
+    let mut library = load_library();
+    for song in &mut library.songs {
+        if let Ok(meta) = std::fs::metadata(&song.file_path) {
+            let ts = file_creation_timestamp(&meta);
+            if ts > 0 {
+                song.modified_at = ts;
+            }
+        }
+    }
+    sort_songs_by_newest(&mut library.songs);
+    library
 }
 
 /// 更新歌曲元数据（写入文件标签 + 更新本地歌曲库）
@@ -470,6 +517,51 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&wav_path);
+    }
+
+    #[test]
+    fn sort_songs_by_newest_puts_recent_first() {
+        let mut songs = vec![
+            Song {
+                file_path: "/a.mp3".to_string(),
+                title: "旧歌".to_string(),
+                artist: "A".to_string(),
+                album: "A".to_string(),
+                duration: 100.0,
+                file_size: 100,
+                format: "mp3".to_string(),
+                songmid: None,
+                albummid: None,
+                modified_at: 1_700_000_000,
+            },
+            Song {
+                file_path: "/b.mp3".to_string(),
+                title: "新歌".to_string(),
+                artist: "B".to_string(),
+                album: "B".to_string(),
+                duration: 100.0,
+                file_size: 100,
+                format: "mp3".to_string(),
+                songmid: None,
+                albummid: None,
+                modified_at: 1_750_000_000,
+            },
+            Song {
+                file_path: "/c.mp3".to_string(),
+                title: "中歌".to_string(),
+                artist: "C".to_string(),
+                album: "C".to_string(),
+                duration: 100.0,
+                file_size: 100,
+                format: "mp3".to_string(),
+                songmid: None,
+                albummid: None,
+                modified_at: 1_720_000_000,
+            },
+        ];
+        sort_songs_by_newest(&mut songs);
+        let titles: Vec<&str> = songs.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, vec!["新歌", "中歌", "旧歌"]);
     }
 }
 

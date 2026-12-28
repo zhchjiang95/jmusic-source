@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jmusic/core/responsive.dart';
 import 'package:jmusic/widgets/app_back_button.dart';
 import 'package:jmusic/providers/app_providers.dart';
 import 'package:jmusic/services/play_history_service.dart';
@@ -56,12 +57,15 @@ class _QueueHistoryPageState extends ConsumerState<QueueHistoryPage>
           unselectedLabelColor: Colors.white54,
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _QueueTab(),
-          _HistoryTab(),
-        ],
+      body: CenteredContentConstraint(
+        maxWidth: 920,
+        child: TabBarView(
+          controller: _tabController,
+          children: [
+            _QueueTab(),
+            _HistoryTab(),
+          ],
+        ),
       ),
     );
   }

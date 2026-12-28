@@ -14,7 +14,8 @@ class WebRemoteSheet extends ConsumerWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (_) => const WebRemoteSheet(),
+      isScrollControlled: true,
+      builder: (_) => const SafeArea(top: false, child: WebRemoteSheet()),
     );
   }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jmusic/core/responsive.dart';
 import 'package:jmusic/widgets/app_back_button.dart';
 import 'package:jmusic/src/rust/api/play_stats.dart' as rust_play_stats;
 
@@ -53,9 +54,12 @@ class PlayStatsPage extends ConsumerWidget {
                 ],
               ),
             )
-          : ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              itemCount: stats.length,
+          : CenteredContentConstraint(
+              maxWidth: 920,
+              child: ListView.builder(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                itemCount: stats.length,
               itemBuilder: (context, index) {
                 final entry = stats[index];
                 final isTop3 = index < 3;
@@ -146,6 +150,7 @@ class PlayStatsPage extends ConsumerWidget {
                   ),
                 );
               },
+            ),
             ),
     );
   }

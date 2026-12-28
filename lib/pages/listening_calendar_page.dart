@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:jmusic/core/responsive.dart';
 import 'package:jmusic/widgets/app_back_button.dart';
 import 'package:jmusic/services/listening_calendar_service.dart';
 
@@ -43,19 +44,22 @@ class _ListeningCalendarPageState extends State<ListeningCalendarPage> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildStatsCards(theme),
-                  const SizedBox(height: 24),
-                  _buildCalendarGraph(theme),
-                  const SizedBox(height: 24),
-                  _buildLegend(theme),
-                  const SizedBox(height: 24),
-                  _buildRecentDays(theme),
-                ],
+          : CenteredContentConstraint(
+              maxWidth: 920,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildStatsCards(theme),
+                    const SizedBox(height: 24),
+                    _buildCalendarGraph(theme),
+                    const SizedBox(height: 24),
+                    _buildLegend(theme),
+                    const SizedBox(height: 24),
+                    _buildRecentDays(theme),
+                  ],
+                ),
               ),
             ),
     );
@@ -69,44 +73,70 @@ class _ListeningCalendarPageState extends State<ListeningCalendarPage> {
     final totalDays = _service.totalDays;
     final streak = _service.currentStreak;
 
-    return Row(
-      children: [
-        Expanded(
-          child: _StatCard(
-            icon: Icons.timer_outlined,
-            label: '今日',
-            value: todayMinutes > 0 ? '$todayMinutes 分钟' : '0 分钟',
-            color: theme.colorScheme.primary,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _StatCard(
-            icon: Icons.local_fire_department_outlined,
-            label: '连续',
-            value: '$streak 天',
-            color: Colors.orangeAccent,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _StatCard(
-            icon: Icons.calendar_month_outlined,
-            label: '累计',
-            value: '$totalDays 天',
-            color: Colors.greenAccent,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _StatCard(
-            icon: Icons.headphones_outlined,
-            label: '总时长',
-            value: '$totalHours 小时',
-            color: Colors.blueAccent,
-          ),
-        ),
-      ],
+    final cards = [
+      _StatCard(
+        icon: Icons.timer_outlined,
+        label: '今日',
+        value: todayMinutes > 0 ? '$todayMinutes 分钟' : '0 分钟',
+        color: theme.colorScheme.primary,
+      ),
+      _StatCard(
+        icon: Icons.local_fire_department_outlined,
+        label: '连续',
+        value: '$streak 天',
+        color: Colors.orangeAccent,
+      ),
+      _StatCard(
+        icon: Icons.calendar_month_outlined,
+        label: '累计',
+        value: '$totalDays 天',
+        color: Colors.greenAccent,
+      ),
+      _StatCard(
+        icon: Icons.headphones_outlined,
+        label: '总时长',
+        value: '$totalHours 小时',
+        color: Colors.blueAccent,
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 窄屏（< 540px）自动切换为 2×2 网格，保证数字与文案清晰不挤压
+        if (constraints.maxWidth < 540) {
+          return Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(child: cards[0]),
+                  const SizedBox(width: 10),
+                  Expanded(child: cards[1]),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(child: cards[2]),
+                  const SizedBox(width: 10),
+                  Expanded(child: cards[3]),
+                ],
+              ),
+            ],
+          );
+        }
+
+        return Row(
+          children: [
+            Expanded(child: cards[0]),
+            const SizedBox(width: 10),
+            Expanded(child: cards[1]),
+            const SizedBox(width: 10),
+            Expanded(child: cards[2]),
+            const SizedBox(width: 10),
+            Expanded(child: cards[3]),
+          ],
+        );
+      },
     );
   }
 

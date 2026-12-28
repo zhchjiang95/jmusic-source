@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jmusic/core/responsive.dart';
 import 'package:jmusic/providers/app_providers.dart';
 import 'package:jmusic/src/rust/models/lyrics.dart';
 
@@ -390,10 +391,16 @@ class _WordSyncDialogState extends ConsumerState<WordSyncDialog>
       child: Dialog(
         backgroundColor: const Color(0xFF1E1E2E),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        insetPadding: EdgeInsets.symmetric(
+          horizontal: context.isCompact ? 12 : 24,
+          vertical: context.isCompact ? 16 : 24,
+        ),
         child: Container(
-          width: 680,
-          padding: const EdgeInsets.all(20),
+          width: context.adaptiveDialogWidth(680),
+          constraints: BoxConstraints(
+            maxHeight: context.adaptiveDialogMaxHeight(0.88),
+          ),
+          padding: EdgeInsets.all(context.isCompact ? 14 : 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -407,17 +414,20 @@ class _WordSyncDialogState extends ConsumerState<WordSyncDialog>
                     size: 22,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    _localLines.length > 1
-                        ? '逐字时间戳编辑与打轴 (${_currentIndex + 1}/${_localLines.length})'
-                        : '逐字时间戳编辑与打轴',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
+                  Expanded(
+                    child: Text(
+                      _localLines.length > 1
+                          ? '逐字时间戳编辑与打轴 (${_currentIndex + 1}/${_localLines.length})'
+                          : '逐字时间戳编辑与打轴',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
-                  const Spacer(),
                   IconButton(
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close, size: 20, color: Colors.white54),
@@ -524,20 +534,26 @@ class _WordSyncDialogState extends ConsumerState<WordSyncDialog>
                                           color: Colors.white.withValues(alpha: 0.1),
                                         ),
                                       ),
-                                      child: const Row(
+                                      child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(
+                                          const Icon(
                                             Icons.info_outline,
                                             size: 13,
                                             color: Colors.white54,
                                           ),
-                                          SizedBox(width: 5),
-                                          Text(
-                                            '点击“提前 2 秒起播试听”或播放后，按 [空格键] 逐字打轴',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.white54,
+                                          const SizedBox(width: 5),
+                                          Flexible(
+                                            child: Text(
+                                              context.isMobilePlatform
+                                                  ? '起播试听后，点击下方按钮逐字打轴'
+                                                  : '点击“提前 2 秒起播试听”或播放后，按 [空格键] 逐字打轴',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: Colors.white54,
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -655,120 +671,168 @@ class _WordSyncDialogState extends ConsumerState<WordSyncDialog>
               ),
               const SizedBox(height: 16),
 
-              // 核心打轴控制器 & 人耳反应延迟补偿设置
-              Row(
-                children: [
-                  // 打轴主操作按钮（固定高度 48px，按空格键也能触发）
-                  Expanded(
-                    flex: 3,
-                    child: SizedBox(
-                      height: 48,
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          _stampNext();
-                          _focusNode.requestFocus();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: theme.colorScheme.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        icon: const Icon(Icons.touch_app, size: 20),
-                        label: Text(
-                          _activeWordIndex < _words.length
-                              ? '跟着演唱敲击 [空格键] (字 ${_activeWordIndex + 1}/${_words.length}: "${_words[_activeWordIndex].text}")'
-                              : '已打完最后一个字 (按空格锁定时长)',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  // 人耳生理反应延迟补偿
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    child: PopupMenuButton<int>(
-                      tooltip: '设置按键反应延迟补偿',
-                      initialValue: _reactionOffsetMs,
-                      onSelected: (val) {
-                        setState(() => _reactionOffsetMs = val);
+              // 核心打轴控制器 & 人耳反应延迟补偿设置（窄屏自动两行排布，保证打轴按钮足够大）
+              Builder(
+                builder: (context) {
+                  final stampButton = SizedBox(
+                    height: 48,
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        _stampNext();
                         _focusNode.requestFocus();
                       },
-                      itemBuilder: (_) => [
-                        const PopupMenuItem(value: 0, child: Text('无补偿 (0ms)')),
-                        const PopupMenuItem(value: 100, child: Text('补偿 -100ms')),
-                        const PopupMenuItem(
-                          value: 150,
-                          child: Text('补偿 -150ms (推荐生理延迟)'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: theme.colorScheme.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                        const PopupMenuItem(value: 200, child: Text('补偿 -200ms')),
-                        const PopupMenuItem(value: 300, child: Text('补偿 -300ms')),
-                      ],
-                      child: Row(
-                        children: [
-                          const Icon(Icons.speed, size: 16, color: Colors.amber),
-                          const SizedBox(width: 6),
-                          Text(
-                            '延迟补偿: -${_reactionOffsetMs}ms',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.white70,
-                            ),
-                          ),
-                          const Icon(Icons.arrow_drop_down, size: 16, color: Colors.white54),
-                        ],
+                      ),
+                      icon: const Icon(Icons.touch_app, size: 20),
+                      label: Text(
+                        _activeWordIndex < _words.length
+                            ? (context.isCompact
+                                ? '点击打轴 (${_activeWordIndex + 1}/${_words.length}: "${_words[_activeWordIndex].text}")'
+                                : '跟着演唱敲击 [空格键] (字 ${_activeWordIndex + 1}/${_words.length}: "${_words[_activeWordIndex].text}")')
+                            : '已打完最后一个字 (点击锁定时长)',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    onPressed: _resetStamps,
-                    icon: const Icon(Icons.restart_alt, color: Colors.white54),
-                    tooltip: '重置此行打轴',
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
+                  );
 
-              // 整体偏移工具栏（打轴完成后微调，满足用户核心需求）
-              Row(
+                  final offsetControls = Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.white12),
+                        ),
+                        child: PopupMenuButton<int>(
+                          tooltip: '设置按键反应延迟补偿',
+                          initialValue: _reactionOffsetMs,
+                          onSelected: (val) {
+                            setState(() => _reactionOffsetMs = val);
+                            _focusNode.requestFocus();
+                          },
+                          itemBuilder: (_) => [
+                            const PopupMenuItem(value: 0, child: Text('无补偿 (0ms)')),
+                            const PopupMenuItem(
+                              value: 100,
+                              child: Text('补偿 -100ms'),
+                            ),
+                            const PopupMenuItem(
+                              value: 150,
+                              child: Text('补偿 -150ms (推荐生理延迟)'),
+                            ),
+                            const PopupMenuItem(
+                              value: 200,
+                              child: Text('补偿 -200ms'),
+                            ),
+                            const PopupMenuItem(
+                              value: 300,
+                              child: Text('补偿 -300ms'),
+                            ),
+                          ],
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.speed,
+                                size: 16,
+                                color: Colors.amber,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '延迟补偿: -${_reactionOffsetMs}ms',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                              const Icon(
+                                Icons.arrow_drop_down,
+                                size: 16,
+                                color: Colors.white54,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        onPressed: _resetStamps,
+                        icon: const Icon(
+                          Icons.restart_alt,
+                          color: Colors.white54,
+                        ),
+                        tooltip: '重置此行打轴',
+                      ),
+                    ],
+                  );
+
+                  if (context.isCompact) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        stampButton,
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: offsetControls,
+                        ),
+                      ],
+                    );
+                  }
+
+                  return Row(
+                    children: [
+                      Expanded(flex: 3, child: stampButton),
+                      const SizedBox(width: 12),
+                      offsetControls,
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+
+              // 整体偏移工具栏（自适应折行，窄屏绝不溢出）
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   const Text(
                     '整行字时间平移:',
                     style: TextStyle(fontSize: 12, color: Colors.white54),
                   ),
-                  const SizedBox(width: 8),
                   _buildOffsetPill(
                     '-100ms',
                     () => _shiftAllWords(-100),
                     tooltip: '整行所有字提前 100ms',
                   ),
-                  const SizedBox(width: 6),
                   _buildOffsetPill(
                     '-50ms',
                     () => _shiftAllWords(-50),
                     tooltip: '整行所有字提前 50ms',
                   ),
-                  const SizedBox(width: 6),
                   _buildOffsetPill(
                     '+50ms',
                     () => _shiftAllWords(50),
                     tooltip: '整行所有字延后 50ms',
                   ),
-                  const SizedBox(width: 6),
                   _buildOffsetPill(
                     '+100ms',
                     () => _shiftAllWords(100),
@@ -896,27 +960,32 @@ class _WordSyncDialogState extends ConsumerState<WordSyncDialog>
               ),
               const SizedBox(height: 16),
 
-              // 底部动作按钮
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: 12),
-                  FilledButton.tonal(
-                    onPressed: () => _handleSave(continueNext: false),
-                    child: const Text('保存'),
-                  ),
-                  const SizedBox(width: 12),
-                  FilledButton(
-                    onPressed: _currentIndex < _localLines.length - 1
-                        ? () => _handleSave(continueNext: true)
-                        : null,
-                    child: const Text('保存并继续下一行歌词'),
-                  ),
-                ],
+              // 底部动作按钮（自适应折行，窄屏绝不溢出）
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('取消'),
+                    ),
+                    FilledButton.tonal(
+                      onPressed: () => _handleSave(continueNext: false),
+                      child: const Text('保存'),
+                    ),
+                    FilledButton(
+                      onPressed: _currentIndex < _localLines.length - 1
+                          ? () => _handleSave(continueNext: true)
+                          : null,
+                      child: Text(
+                        context.isCompact ? '保存并下一行' : '保存并继续下一行歌词',
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

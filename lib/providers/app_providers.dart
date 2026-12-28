@@ -139,6 +139,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Timer? _spectrumTimer;
   Timer? _mediaEventTimer;
   bool _isSeeking = false;
+  /// 异步播放请求递增令牌，防止切歌/停止时旧的 WebDAV 下载完成后反向覆盖当前播放
+  int _playRequestId = 0;
 
   @override
   PlayerState build() {
@@ -150,6 +152,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
     NativeUtils.updateTitle('JMusic');
     // 注册托盘播放控制回调
     _registerTrayHandler();
+    // 注册 iOS 音频中断与拔耳机路由事件回调
+    _registerIosAudioHandler();
     // 加载听歌日历数据
     ListeningCalendarService.instance.load();
     // 加载播放历史数据
@@ -238,7 +242,25 @@ class PlayerNotifier extends Notifier<PlayerState> {
     });
   }
 
-  /// 初始化系统媒体会话（Windows SMTC / macOS Now Playing / Android MediaSession）
+  /// 注册 iOS 原生音频会话中断与输出路由变化回调（拔耳机/来电自动暂停、通话结束恢复）
+  void _registerIosAudioHandler() {
+    if (!Platform.isIOS) return;
+    const channel = MethodChannel('com.jmusic.app/ios_audio');
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'onAudioEvent') {
+        final event = call.arguments as String?;
+        if (event == 'pause' && state.isPlaying) {
+          togglePlayPause();
+        } else if (event == 'resume' &&
+            !state.isPlaying &&
+            state.currentSong != null) {
+          togglePlayPause();
+        }
+      }
+    });
+  }
+
+  /// 初始化系统媒体会话（Windows SMTC / macOS Now Playing / iOS Now Playing / Android MediaSession）
   void _initMediaSession() {
     if (Platform.isAndroid) {
       // Android: 注册来自 MusicService 的媒体控制事件回调
@@ -347,6 +369,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   /// 停止播放
   void _stopPlayback() {
+    _playRequestId++;
     if (Platform.isAndroid) {
       _androidPlayer('stop', '');
     } else {
@@ -354,7 +377,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
     _positionTimer?.cancel();
     _stopSpectrumTimer();
-    state = state.copyWith(isPlaying: false, position: Duration.zero);
+    state = state.copyWith(
+      isPlaying: false,
+      isLoading: false,
+      position: Duration.zero,
+    );
     _updateMediaSessionStopped();
   }
 
@@ -438,7 +465,16 @@ class PlayerNotifier extends Notifier<PlayerState> {
           return;
         }
 
-        if (newPos >= state.duration) {
+        // 仅当已知有效总时长时按进度判定播完；若总时长未知（0），改由底层引擎真实播完状态判定，彻底防止 0 秒歌曲死循环切歌
+        final hasValidDuration = state.duration > Duration.zero;
+        final isFinishedByDuration =
+            hasValidDuration && newPos >= state.duration;
+        final isFinishedByEngine = !hasValidDuration &&
+            !Platform.isAndroid &&
+            newPos.inMilliseconds >= 1000 &&
+            rust_player.playerIsFinished();
+
+        if (isFinishedByDuration || isFinishedByEngine) {
           _onPlaybackFinished();
         } else {
           state = state.copyWith(position: newPos);
@@ -548,7 +584,16 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   /// 播放指定歌曲文件
   void _playFile(Song song) async {
+    final requestId = ++_playRequestId;
+    // 切换歌曲瞬间先停止旧定时器，防止异步下载 WebDAV 文件期间旧进度触发误切歌
+    _positionTimer?.cancel();
+    _spectrumTimer?.cancel();
+
     state = state.copyWith(
+      currentSong: song,
+      isPlaying: false,
+      position: Duration.zero,
+      duration: Duration(milliseconds: (song.duration * 1000).round()),
       isLoading: true,
       clearLyrics: true,
       clearCover: true,
@@ -562,10 +607,57 @@ class PlayerNotifier extends Notifier<PlayerState> {
     try {
       // WebDAV 文件需要先下载到本地缓存
       String playPath = song.filePath;
+      Song resolvedSong = song;
+
       if (playPath.startsWith('webdav://')) {
         final webDav = ref.read(webDavProvider.notifier);
         playPath = await webDav.ensureLocalFile(song);
+        // 若下载期间用户已切到别的歌或停止，直接丢弃本次过时请求
+        if (requestId != _playRequestId) return;
+
+        // 从本地缓存文件读取真实时长与内嵌标签（解决 WebDAV 歌曲 duration=0 导致无限切歌的问题）
+        try {
+          final probed = await rust_scanner.scanMusicDirectory(
+            dirPath: playPath,
+          );
+          if (requestId != _playRequestId) return;
+          if (probed.isNotEmpty) {
+            final meta = probed.first;
+            resolvedSong = Song(
+              filePath: song.filePath,
+              title: meta.title.isNotEmpty && meta.title != '未知'
+                  ? meta.title
+                  : song.title,
+              artist: meta.artist.isNotEmpty && meta.artist != '未知歌手'
+                  ? meta.artist
+                  : song.artist,
+              album: meta.album.isNotEmpty && meta.album != '未知专辑'
+                  ? meta.album
+                  : song.album,
+              duration: meta.duration > 0 ? meta.duration : song.duration,
+              fileSize: meta.fileSize > BigInt.zero
+                  ? meta.fileSize
+                  : song.fileSize,
+              format: meta.format.isNotEmpty && meta.format != 'unknown'
+                  ? meta.format
+                  : song.format,
+              songmid: song.songmid,
+              albummid: song.albummid,
+              modifiedAt: song.modifiedAt > BigInt.zero
+                  ? song.modifiedAt
+                  : meta.modifiedAt,
+            );
+            // 回填真实时长和元数据到 WebDAV 曲库列表与当前播放列表
+            webDav.updateSongMetadata(resolvedSong);
+            final updatedPlaylist = state.playlist.map((s) {
+              return s.filePath == resolvedSong.filePath ? resolvedSong : s;
+            }).toList();
+            state = state.copyWith(playlist: updatedPlaylist);
+          }
+        } catch (_) {}
       }
+
+      if (requestId != _playRequestId) return;
 
       if (Platform.isAndroid) {
         await _androidPlayer('play', playPath);
@@ -574,6 +666,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
         rust_player.playerPlay(filePath: playPath);
         rust_player.playerSetVolume(volume: state.volume);
       }
+
+      if (requestId != _playRequestId) return;
 
       // 恢复当前播放速度
       final speed = ref.read(playbackSpeedProvider);
@@ -585,19 +679,23 @@ class PlayerNotifier extends Notifier<PlayerState> {
         }
       }
 
+      final resolvedDuration = Duration(
+        milliseconds: (resolvedSong.duration * 1000).round(),
+      );
+
       state = state.copyWith(
-        currentSong: song,
+        currentSong: resolvedSong,
         isPlaying: true,
         position: Duration.zero,
-        duration: Duration(seconds: song.duration.toInt()),
+        duration: resolvedDuration,
         isLoading: false,
       );
 
       // 记录播放次数
       rust_play_stats.recordPlay(
-        filePath: song.filePath,
-        title: song.title,
-        artist: song.artist,
+        filePath: resolvedSong.filePath,
+        title: resolvedSong.title,
+        artist: resolvedSong.artist,
       );
 
       // 记录听歌日历打卡
@@ -605,11 +703,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
       // 记录播放历史
       PlayHistoryService.instance.recordPlay(
-        filePath: song.filePath,
-        title: song.title,
-        artist: song.artist,
-        album: song.album,
-        duration: song.duration,
+        filePath: resolvedSong.filePath,
+        title: resolvedSong.title,
+        artist: resolvedSong.artist,
+        album: resolvedSong.album,
+        duration: resolvedSong.duration,
       );
       PlayHistoryService.instance.save();
 
@@ -617,16 +715,18 @@ class PlayerNotifier extends Notifier<PlayerState> {
       AchievementService.instance.checkAndUnlock();
 
       // 播放歌曲时更新原生托盘及窗口标题
-      NativeUtils.updateTitle('${song.title} - ${song.artist}');
+      NativeUtils.updateTitle('${resolvedSong.title} - ${resolvedSong.artist}');
 
       // 更新系统媒体会话
-      _updateMediaSessionMetadata(song);
+      _updateMediaSessionMetadata(resolvedSong);
       _updateMediaSessionPlayback(true, Duration.zero);
 
       _startPositionTimer();
       _startSpectrumTimer();
-      _fetchOnlineInfo(song);
+      // 传入真实本地路径 playPath，确保 WebDAV 歌曲也能读取内嵌封面和歌词
+      _fetchOnlineInfo(resolvedSong, localFilePath: playPath);
     } catch (e) {
+      if (requestId != _playRequestId) return;
       print('播放失败: $e');
       state = state.copyWith(
         isPlaying: false,
@@ -642,12 +742,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
     return await _playerChannel.invokeMethod(method, arg);
   }
 
-  /// 读取歌曲嵌入元数据（封面及歌词）
-  Future<void> _fetchOnlineInfo(Song song) async {
+  /// 读取歌曲嵌入元数据（封面及歌词）；WebDAV 歌曲使用下载后的本地缓存路径 [localFilePath]
+  Future<void> _fetchOnlineInfo(Song song, {String? localFilePath}) async {
+    final targetPath = localFilePath ?? song.filePath;
     // —— 读取源文件嵌入封面 ——
     try {
       final embeddedCover = await rust_scanner.readEmbeddedCover(
-        filePath: song.filePath,
+        filePath: targetPath,
       );
       if (embeddedCover != null &&
           state.currentSong?.filePath == song.filePath) {
@@ -658,7 +759,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     // —— 读取源文件嵌入歌词 ——
     try {
       final embeddedLrc = await rust_scanner.readEmbeddedLyrics(
-        filePath: song.filePath,
+        filePath: targetPath,
       );
       if (embeddedLrc != null && state.currentSong?.filePath == song.filePath) {
         final lyrics = rust_metadata.parseLrcText(lrcText: embeddedLrc);
@@ -672,6 +773,18 @@ class PlayerNotifier extends Notifier<PlayerState> {
     if (state.currentSong == null) {
       // 没有正在播放的歌曲时，随机开始播放一首
       _playRandom();
+      return;
+    }
+    // 若正在异步下载 WebDAV 缓存期间用户点击暂停，取消本次自动起播
+    if (state.isLoading) {
+      _playRequestId++;
+      _positionTimer?.cancel();
+      _spectrumTimer?.cancel();
+      state = state.copyWith(
+        isLoading: false,
+        isPlaying: false,
+        spectrum: emptySpectrum(),
+      );
       return;
     }
     if (state.isPlaying) {
@@ -925,6 +1038,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
       }
     }
 
+    final prevSong = state.currentSong;
+    final metadataOrCoverChanged =
+        coverData != null ||
+        prevSong == null ||
+        prevSong.title != song.title ||
+        prevSong.artist != song.artist ||
+        prevSong.album != song.album;
+
     state = state.copyWith(
       currentSong: song,
       lyrics: lyrics,
@@ -935,6 +1056,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     // 同步更新原生窗口和托盘标题
     NativeUtils.updateTitle('${song.title} - ${song.artist}');
+
+    // 若歌曲信息或专辑图有变更，同步刷新系统媒体控制中心（macOS Now Playing / Windows SMTC）
+    if (metadataOrCoverChanged) {
+      _updateMediaSessionMetadata(song);
+    }
   }
 }
 

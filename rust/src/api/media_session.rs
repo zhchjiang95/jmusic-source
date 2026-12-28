@@ -24,7 +24,7 @@ pub fn media_session_init(hwnd: i64) -> Result<(), String> {
     media_controls::init_media_controls(hwnd)
 }
 
-/// 更新当前播放歌曲的元数据
+/// 更新当前播放歌曲的元数据（自动读取当前正在播放音频的内嵌专辑图并同步给系统媒体组件）
 #[flutter_rust_bridge::frb(sync)]
 pub fn media_session_update_metadata(
     title: String,
@@ -32,7 +32,15 @@ pub fn media_session_update_metadata(
     album: String,
     duration_secs: f64,
 ) {
-    media_controls::update_media_metadata(&title, &artist, &album, duration_secs);
+    let cover_data = crate::api::player::player_get_current_file()
+        .and_then(crate::api::scanner::read_embedded_cover);
+    media_controls::update_media_metadata(
+        &title,
+        &artist,
+        &album,
+        duration_secs,
+        cover_data.as_deref(),
+    );
 }
 
 /// 更新播放状态（播放中/暂停）

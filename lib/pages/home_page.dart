@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:jmusic/core/responsive.dart';
 import 'package:jmusic/providers/app_providers.dart';
 import 'package:jmusic/providers/macos_status_bar.dart';
 import 'package:jmusic/src/rust/models/song.dart';
@@ -185,8 +187,13 @@ class _HomePageState extends ConsumerState<HomePage> {
     final tagState = ref.watch(songTagProvider);
     final theme = Theme.of(context);
 
-    // 合并本地 + WebDAV 歌曲
-    final allSongs = [...libraryState.songs, ...webDavState.songs];
+    // 合并本地 + WebDAV 歌曲，统一按文件创建时间降序排列（最近的排在最前面；同秒按标题兜底）
+    final allSongs = [...libraryState.songs, ...webDavState.songs]
+      ..sort((a, b) {
+        final cmp = b.modifiedAt.compareTo(a.modifiedAt);
+        if (cmp != 0) return cmp;
+        return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      });
 
     // 在 macOS 平台主动激活菜单栏歌词控制器（懒加载 Provider 必须有人 watch 才会 build）
     if (Platform.isMacOS) {
@@ -225,23 +232,28 @@ class _HomePageState extends ConsumerState<HomePage> {
           .toList();
     }
 
-    final leftPadding = Platform.isMacOS ? 84.0 : 20.0;
+    final screenWidth = context.screenWidth;
+    final useBottomNav = screenWidth < 680 && allSongs.isNotEmpty;
+    final isCompactScreen = screenWidth < 600;
+    final leftPadding = Platform.isMacOS ? 84.0 : (isCompactScreen ? 16.0 : 20.0);
     final topPadding = Platform.isMacOS ? 12.0 : 8.0;
 
     return Scaffold(
       backgroundColor: const Color(0xFF08080E),
+      bottomNavigationBar: useBottomNav ? _buildMobileBottomNav(theme) : null,
       body: Stack(
         fit: StackFit.expand,
         children: [
           // 1. 统一空间氛围底层光影（与播放页共享视觉语言）
           _buildAmbientBackground(theme),
 
-          // 2. 主体内容层
+          // 2. 主体内容层（移动端开启顶部安全区避让灵动岛/状态栏，桌面沉浸式窗口由自定义顶栏接管）
           SafeArea(
-            top: false, // 沉浸式窗口下由自定义顶栏接管顶部边距
+            top: Platform.isIOS || Platform.isAndroid,
+            bottom: !useBottomNav,
             child: Column(
               children: [
-                // 沉浸式一体化顶栏
+                // 沉浸式一体化顶栏（自适应宽屏单行 / 窄屏两行，彻底避免搜索框重叠）
                 _buildUnifiedHeaderBar(
                   context: context,
                   ref: ref,
@@ -251,6 +263,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                   filteredSongs: filteredSongs,
                   leftPadding: leftPadding,
                   topPadding: topPadding,
+                  screenWidth: screenWidth,
+                  useBottomNav: useBottomNav,
                 ),
 
                 // 标签筛选栏 (仅在单曲视图下显示)
@@ -278,8 +292,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                       // 2. 悬浮定位按钮（位于悬浮控制台上方的右下角，仅在单曲视图下显示）
                       if (currentSong != null && _currentViewIndex == 0)
                         Positioned(
-                          right: 24,
-                          bottom: 92,
+                          right: isCompactScreen ? 14 : 24,
+                          bottom: isCompactScreen ? 84 : 92,
                           child: _buildLocateButton(
                             context,
                             filteredSongs,
@@ -290,11 +304,11 @@ class _HomePageState extends ConsumerState<HomePage> {
 
                       // 3. 底部悬浮玻璃磨砂迷你播放控制台
                       if (currentSong != null)
-                        const Positioned(
-                          left: 20,
-                          right: 20,
-                          bottom: 14,
-                          child: MiniPlayer(),
+                        Positioned(
+                          left: isCompactScreen ? 12 : 20,
+                          right: isCompactScreen ? 12 : 20,
+                          bottom: isCompactScreen ? 10 : 14,
+                          child: const MiniPlayer(),
                         ),
                     ],
                   ),
@@ -353,7 +367,151 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
   }
 
-  /// 沉浸式一体化顶栏（Unified Header Bar，毛玻璃胶囊风格）
+  /// 移动端底部导航栏（单曲 / 专辑 / 歌手，方便单手大拇指切换）
+  Widget _buildMobileBottomNav(ThemeData theme) {
+    final primary = theme.colorScheme.primary;
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF0E0E17),
+        border: Border(
+          top: BorderSide(
+            color: Colors.white.withValues(alpha: 0.08),
+            width: 0.8,
+          ),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 56,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _buildBottomNavItem(
+                index: 0,
+                icon: Icons.music_note_rounded,
+                label: '单曲',
+                primary: primary,
+              ),
+              _buildBottomNavItem(
+                index: 1,
+                icon: Icons.album_rounded,
+                label: '专辑',
+                primary: primary,
+              ),
+              _buildBottomNavItem(
+                index: 2,
+                icon: Icons.people_alt_rounded,
+                label: '歌手',
+                primary: primary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBottomNavItem({
+    required int index,
+    required IconData icon,
+    required String label,
+    required Color primary,
+  }) {
+    final active = _currentViewIndex == index;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _currentViewIndex = index),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 21,
+              color: active ? primary : Colors.white.withValues(alpha: 0.48),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                color: active ? primary : Colors.white.withValues(alpha: 0.48),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 构建复用毛玻璃搜索框
+  Widget _buildSearchField(ThemeData theme) {
+    return SizedBox(
+      height: 34,
+      child: TextField(
+        controller: _searchController,
+        focusNode: _searchFocusNode,
+        style: const TextStyle(fontSize: 12.5, color: Colors.white),
+        decoration: InputDecoration(
+          hintText: '搜索音乐、歌手、专辑...',
+          hintStyle: TextStyle(
+            fontSize: 12,
+            color: Colors.white.withValues(alpha: 0.38),
+          ),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: 16,
+            color: Colors.white.withValues(alpha: 0.5),
+          ),
+          suffixIcon: _searchQuery.isNotEmpty
+              ? IconButton(
+                  onPressed: () {
+                    _searchController.clear();
+                    _updateSearchQuery('');
+                    _searchFocusNode.unfocus();
+                  },
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 14,
+                    color: Colors.white.withValues(alpha: 0.5),
+                  ),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                )
+              : null,
+          contentPadding: const EdgeInsets.symmetric(
+            vertical: 0,
+            horizontal: 12,
+          ),
+          filled: true,
+          fillColor: Colors.white.withValues(alpha: 0.06),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: BorderSide(
+              color: Colors.white.withValues(alpha: 0.10),
+              width: 0.8,
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: BorderSide(
+              color: theme.colorScheme.primary.withValues(alpha: 0.55),
+              width: 1.0,
+            ),
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: BorderSide.none,
+          ),
+        ),
+        onChanged: (value) => _updateSearchQuery(value),
+        onSubmitted: (_) => _searchFocusNode.unfocus(),
+      ),
+    );
+  }
+
+  /// 沉浸式一体化顶栏（宽屏三段单行，窄屏自动拆分为顶栏 + 全宽搜索行，杜绝重叠）
   Widget _buildUnifiedHeaderBar({
     required BuildContext context,
     required WidgetRef ref,
@@ -363,174 +521,169 @@ class _HomePageState extends ConsumerState<HomePage> {
     required List<Song> filteredSongs,
     required double leftPadding,
     required double topPadding,
+    required double screenWidth,
+    required bool useBottomNav,
   }) {
+    final isWideHeader = screenWidth >= 840;
+    final rightEdge = screenWidth < 600 ? 16.0 : 20.0;
+
+    final actionButtons = <Widget>[
+      // 歌曲统计徽章
+      if (allSongs.isNotEmpty) ...[
+        Container(
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.10),
+              width: 0.8,
+            ),
+          ),
+          child: Text(
+            '${filteredSongs.length} / ${allSongs.length} 首',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              fontFamily: 'monospace',
+              color: Colors.white.withValues(alpha: 0.65),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+      ],
+
+      // 扫描/导入音乐按钮（圆形毛玻璃按钮）
+      Tooltip(
+        message: Platform.isIOS ? '导入本地音乐' : '添加音乐目录',
+        child: InkWell(
+          onTap: libraryState.isScanning ? null : () => _scanDirectory(ref),
+          customBorder: const CircleBorder(),
+          child: Container(
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withValues(alpha: 0.08),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.12),
+                width: 0.8,
+              ),
+            ),
+            child: libraryState.isScanning
+                ? SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: theme.colorScheme.primary,
+                    ),
+                  )
+                : const Icon(
+                    Icons.folder_open_rounded,
+                    color: Colors.white70,
+                    size: 18,
+                  ),
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+
+      // 更多选项菜单
+      _buildMoreMenu(context, theme),
+      SizedBox(width: rightEdge),
+    ];
+
+    // 宽屏单行三段式一体化顶栏（>= 840px）
+    if (isWideHeader) {
+      return Padding(
+        padding: EdgeInsets.only(top: topPadding, bottom: 8),
+        child: SizedBox(
+          height: 38,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(left: leftPadding),
+                    child: allSongs.isNotEmpty
+                        ? _buildViewSelector(theme)
+                        : const SizedBox.shrink(),
+                  ),
+                  const Spacer(),
+                  ...actionButtons,
+                ],
+              ),
+              if (allSongs.isNotEmpty)
+                Center(
+                  child: SizedBox(
+                    width: 300,
+                    child: _buildSearchField(theme),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // 紧凑屏 / 中屏两行响应式顶栏（< 840px）
     return Padding(
       padding: EdgeInsets.only(top: topPadding, bottom: 8),
-      child: SizedBox(
-        height: 38,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            // 左右两侧功能区域
-            Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 38,
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                // 左侧：交通灯避让区 + 视图切换按钮组（单曲 / 专辑 / 歌手）
                 Padding(
                   padding: EdgeInsets.only(left: leftPadding),
-                  child: allSongs.isNotEmpty
+                  child: (!useBottomNav && allSongs.isNotEmpty)
                       ? _buildViewSelector(theme)
-                      : const SizedBox.shrink(),
-                ),
-
-                const Spacer(),
-
-                // 右侧：歌曲统计徽章 + 扫描目录 + 更多设置
-                if (allSongs.isNotEmpty) ...[
-                  Container(
-                    height: 32,
-                    padding: const EdgeInsets.symmetric(horizontal: 11),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.06),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.10),
-                        width: 0.8,
-                      ),
-                    ),
-                    child: Text(
-                      '${filteredSongs.length} / ${allSongs.length} 首',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: 'monospace',
-                        color: Colors.white.withValues(alpha: 0.65),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-
-                // 扫描音乐目录按钮（圆形毛玻璃按钮）
-                Tooltip(
-                  message: '添加音乐目录',
-                  child: InkWell(
-                    onTap: libraryState.isScanning
-                        ? null
-                        : () => _scanDirectory(ref),
-                    customBorder: const CircleBorder(),
-                    child: Container(
-                      width: 34,
-                      height: 34,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white.withValues(alpha: 0.08),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.12),
-                          width: 0.8,
-                        ),
-                      ),
-                      child: libraryState.isScanning
-                          ? SizedBox(
-                              width: 15,
-                              height: 15,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: theme.colorScheme.primary,
-                              ),
-                            )
-                          : const Icon(
-                              Icons.folder_open_rounded,
-                              color: Colors.white70,
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.music_note_rounded,
                               size: 18,
+                              color: theme.colorScheme.primary,
                             ),
-                    ),
-                  ),
+                            const SizedBox(width: 6),
+                            const Text(
+                              'JMusic',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
-                const SizedBox(width: 8),
-
-                // 更多选项菜单
-                _buildMoreMenu(context, theme),
-                const SizedBox(width: 20),
+                const Spacer(),
+                ...actionButtons,
               ],
             ),
-
-            // 中间水平绝对居中：毛玻璃胶囊搜索框
-            if (allSongs.isNotEmpty)
-              Center(
-                child: SizedBox(
-                  width: 300,
-                  height: 34,
-                  child: TextField(
-                    controller: _searchController,
-                    focusNode: _searchFocusNode,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: Colors.white,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: '搜索音乐、歌手、专辑...',
-                      hintStyle: TextStyle(
-                        fontSize: 12,
-                        color: Colors.white.withValues(alpha: 0.38),
-                      ),
-                      prefixIcon: Icon(
-                        Icons.search_rounded,
-                        size: 16,
-                        color: Colors.white.withValues(alpha: 0.5),
-                      ),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              onPressed: () {
-                                _searchController.clear();
-                                _updateSearchQuery('');
-                                _searchFocusNode.unfocus();
-                              },
-                              icon: Icon(
-                                Icons.close_rounded,
-                                size: 14,
-                                color: Colors.white.withValues(alpha: 0.5),
-                              ),
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                            )
-                          : null,
-                      contentPadding: const EdgeInsets.symmetric(
-                        vertical: 0,
-                        horizontal: 12,
-                      ),
-                      filled: true,
-                      fillColor: Colors.white.withValues(alpha: 0.06),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(18),
-                        borderSide: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.10),
-                          width: 0.8,
-                        ),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(18),
-                        borderSide: BorderSide(
-                          color: theme.colorScheme.primary.withValues(
-                            alpha: 0.55,
-                          ),
-                          width: 1.0,
-                        ),
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(18),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                    onChanged: (value) => _updateSearchQuery(value),
-                    onSubmitted: (_) => _searchFocusNode.unfocus(),
-                  ),
-                ),
+          ),
+          if (allSongs.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                screenWidth < 600 ? 16 : 20,
+                8,
+                rightEdge,
+                2,
               ),
-          ],
-        ),
+              child: _buildSearchField(theme),
+            ),
+        ],
       ),
     );
   }
@@ -1034,83 +1187,86 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // 当宽度 >= 720 时启用宽屏桌面表格模式
+        // 三档响应式列表：>= 720 完整桌面表格；520~719 中等表格；< 520 移动单曲列表
         final isWide = constraints.maxWidth >= 720;
+        final isCompactList = constraints.maxWidth < 520;
 
         return Column(
           children: [
-            // 先锋杂志风表头
-            Padding(
-              padding: const EdgeInsets.fromLTRB(26, 8, 26, 8),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: isWide ? 42 : 36,
-                    child: Text('#', style: headerStyle),
-                  ),
-                  if (isWide) ...[
-                    Expanded(
-                      flex: 4,
-                      child: Text('标题', style: headerStyle),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: Text('歌手', style: headerStyle),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: Text('专辑', style: headerStyle),
-                    ),
-                    const SizedBox(width: 12),
+            // 先锋杂志风表头（手机超窄单曲列表隐藏冗余表头，释放首屏空间）
+            if (!isCompactList) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(26, 8, 26, 8),
+                child: Row(
+                  children: [
                     SizedBox(
-                      width: 74,
-                      child: Text('大小', style: headerStyle),
+                      width: isWide ? 42 : 36,
+                      child: Text('#', style: headerStyle),
                     ),
-                  ] else ...[
-                    Expanded(
-                      flex: 4,
-                      child: Text('标题 / 歌手', style: headerStyle),
+                    if (isWide) ...[
+                      Expanded(
+                        flex: 4,
+                        child: Text('标题', style: headerStyle),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: Text('歌手', style: headerStyle),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: Text('专辑', style: headerStyle),
+                      ),
+                      const SizedBox(width: 12),
+                      SizedBox(
+                        width: 74,
+                        child: Text('大小', style: headerStyle),
+                      ),
+                    ] else ...[
+                      Expanded(
+                        flex: 4,
+                        child: Text('标题 / 歌手', style: headerStyle),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 3,
+                        child: Text('专辑', style: headerStyle),
+                      ),
+                    ],
+                    SizedBox(
+                      width: isWide ? 64 : 52,
+                      child: Text('规格', style: headerStyle),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 3,
-                      child: Text('专辑', style: headerStyle),
+                    SizedBox(
+                      width: isWide ? 54 : 48,
+                      child: Text(
+                        '时长',
+                        style: headerStyle,
+                        textAlign: TextAlign.right,
+                      ),
                     ),
+                    if (isWide) const SizedBox(width: 80), // 占位给右侧快捷操作栏
                   ],
-                  SizedBox(
-                    width: isWide ? 64 : 52,
-                    child: Text('规格', style: headerStyle),
-                  ),
-                  SizedBox(
-                    width: isWide ? 54 : 48,
-                    child: Text(
-                      '时长',
-                      style: headerStyle,
-                      textAlign: TextAlign.right,
-                    ),
-                  ),
-                  if (isWide) const SizedBox(width: 80), // 占位给右侧快捷操作栏
-                ],
-              ),
-            ),
-            // 渐变微光分割线（与播放页统一风格）
-            Container(
-              height: 1,
-              margin: const EdgeInsets.symmetric(horizontal: 20),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Colors.white.withValues(alpha: 0.0),
-                    Colors.white.withValues(alpha: 0.08),
-                    Colors.white.withValues(alpha: 0.08),
-                    Colors.white.withValues(alpha: 0.0),
-                  ],
-                  stops: const [0.0, 0.1, 0.9, 1.0],
                 ),
               ),
-            ),
+              // 渐变微光分割线（与播放页统一风格）
+              Container(
+                height: 1,
+                margin: const EdgeInsets.symmetric(horizontal: 20),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      Colors.white.withValues(alpha: 0.0),
+                      Colors.white.withValues(alpha: 0.08),
+                      Colors.white.withValues(alpha: 0.08),
+                      Colors.white.withValues(alpha: 0.0),
+                    ],
+                    stops: const [0.0, 0.1, 0.9, 1.0],
+                  ),
+                ),
+              ),
+            ],
 
             // 歌曲行
             Expanded(
@@ -1127,13 +1283,13 @@ class _HomePageState extends ConsumerState<HomePage> {
                   : ListView.builder(
                       controller: _scrollController,
                       padding: EdgeInsets.fromLTRB(
-                        12,
+                        isCompactList ? 8 : 12,
                         6,
-                        12,
+                        isCompactList ? 8 : 12,
                         currentSong != null ? 96.0 : 20.0,
                       ),
                       itemCount: songs.length,
-                      itemExtent: 50,
+                      itemExtent: isCompactList ? 58 : 50,
                       itemBuilder: (context, index) {
                         final song = songs[index];
                         final isCurrentSong =
@@ -1144,6 +1300,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                           index: index,
                           song: song,
                           isWide: isWide,
+                          isCompact: isCompactList,
                           isCurrentSong: isCurrentSong,
                           isPlaying: isCurrentSong && isPlaying,
                           dimColor: dimColor,
@@ -1514,31 +1671,35 @@ class _HomePageState extends ConsumerState<HomePage> {
           '编辑歌曲信息',
           style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 16),
         ),
-        content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildTextField('标题', titleCtrl, theme),
-              const SizedBox(height: 12),
-              _buildTextField('歌手', artistCtrl, theme),
-              const SizedBox(height: 12),
-              _buildTextField('专辑', albumCtrl, theme),
-              const SizedBox(height: 8),
-              // 文件路径提示
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  song.filePath.split('/').last,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
+        content: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: ctx.adaptiveDialogWidth(360),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildTextField('标题', titleCtrl, theme),
+                const SizedBox(height: 12),
+                _buildTextField('歌手', artistCtrl, theme),
+                const SizedBox(height: 12),
+                _buildTextField('专辑', albumCtrl, theme),
+                const SizedBox(height: 8),
+                // 文件路径提示
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    song.filePath.split('/').last,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         actions: [
@@ -1615,7 +1776,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               ],
             ),
             content: SizedBox(
-              width: 480,
+              width: context.adaptiveDialogWidth(480),
               child: DefaultTabController(
                 length: 2,
                 child: Column(
@@ -1863,11 +2024,12 @@ class _HomePageState extends ConsumerState<HomePage> {
               ],
             ),
             content: SizedBox(
-              width: 400,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+              width: context.adaptiveDialogWidth(400),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                   Text(
                     '输入图片网络地址：',
                     style: TextStyle(
@@ -1953,6 +2115,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       child: Center(child: CircularProgressIndicator()),
                     ),
                 ],
+                ),
               ),
             ),
             actions: [
@@ -2045,6 +2208,12 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   /// 扫描目录
   Future<void> _scanDirectory(WidgetRef ref) async {
+    // iOS 沙盒不能持久化访问外部目录路径，走专用的沙盒文件导入 / JMusic 文件夹扫描流程
+    if (Platform.isIOS) {
+      await _handleIosImportMusic(ref);
+      return;
+    }
+
     // Android 上先请求存储权限
     if (Platform.isAndroid) {
       await _requestStoragePermission();
@@ -2174,6 +2343,182 @@ class _HomePageState extends ConsumerState<HomePage> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('扫描完成，共 ${songs.length} 首歌曲')),
+        );
+      }
+    }
+  }
+
+  /// iOS 专用音乐导入入口：支持从「文件」App 挑选导入到沙盒，或直接扫描「我的 iPhone → JMusic」目录
+  Future<void> _handleIosImportMusic(WidgetRef ref) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF1A1A26),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  '导入本地音乐',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '也可直接在 iPhone「文件」App →「我的 iPhone → JMusic」中粘贴或用 Mac 访达拖入音乐文件',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.55),
+                    fontSize: 12.5,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  tileColor: Colors.white.withValues(alpha: 0.06),
+                  leading: Icon(
+                    Icons.audio_file_rounded,
+                    color: theme.colorScheme.primary,
+                  ),
+                  title: const Text(
+                    '从「文件」App 选择音频导入',
+                    style: TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    '支持多选 MP3 / FLAC / WAV / M4A / OGG，自动复制到曲库',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.45),
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () => Navigator.of(ctx).pop('pick_files'),
+                ),
+                const SizedBox(height: 10),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  tileColor: Colors.white.withValues(alpha: 0.06),
+                  leading: Icon(
+                    Icons.folder_copy_rounded,
+                    color: theme.colorScheme.primary,
+                  ),
+                  title: const Text(
+                    '扫描「我的 iPhone → JMusic」文件夹',
+                    style: TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    '读取已放入 JMusic 文档目录中的全部本地歌曲',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.45),
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () => Navigator.of(ctx).pop('scan_docs'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (action == null) return;
+
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+
+      if (action == 'pick_files') {
+        final picked = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: const [
+            'mp3',
+            'flac',
+            'wav',
+            'ogg',
+            'm4a',
+            'aac',
+            'wma',
+            'ape',
+          ],
+          allowMultiple: true,
+        );
+        if (picked == null || picked.files.isEmpty) return;
+
+        final musicDir = Directory('${docsDir.path}/Music');
+        if (!await musicDir.exists()) {
+          await musicDir.create(recursive: true);
+        }
+
+        int copied = 0;
+        for (final pf in picked.files) {
+          final srcPath = pf.path;
+          if (srcPath == null || srcPath.isEmpty) continue;
+          final srcFile = File(srcPath);
+          if (!await srcFile.exists()) continue;
+          final destPath = '${musicDir.path}/${pf.name}';
+          if (srcPath != destPath) {
+            await srcFile.copy(destPath);
+          }
+          copied++;
+        }
+
+        if (copied == 0) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('未导入有效音频文件')),
+            );
+          }
+          return;
+        }
+
+        await ref.read(libraryProvider.notifier).scanDirectory(docsDir.path);
+        final songs = ref.read(libraryProvider).songs;
+        ref.read(playerProvider.notifier).setPlaylist(songs);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已导入 $copied 首音频，当前曲库共 ${songs.length} 首')),
+          );
+        }
+      } else if (action == 'scan_docs') {
+        await ref.read(libraryProvider.notifier).scanDirectory(docsDir.path);
+        final songs = ref.read(libraryProvider).songs;
+        ref.read(playerProvider.notifier).setPlaylist(songs);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('扫描完成，当前曲库共 ${songs.length} 首歌曲')),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('导入或扫描失败: $e')),
         );
       }
     }
@@ -2484,8 +2829,8 @@ class _SongInfoDialogState extends State<_SongInfoDialog> {
         ],
       ),
       content: SizedBox(
-        width: 560,
-        height: 460,
+        width: context.adaptiveDialogWidth(560),
+        height: context.adaptiveDialogMaxHeight(0.65).clamp(320.0, 460.0),
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2686,6 +3031,7 @@ class _SongListTile extends StatefulWidget {
   final int index;
   final Song song;
   final bool isWide;
+  final bool isCompact;
   final bool isCurrentSong;
   final bool isPlaying;
   final Color dimColor;
@@ -2703,6 +3049,7 @@ class _SongListTile extends StatefulWidget {
     required this.index,
     required this.song,
     required this.isWide,
+    this.isCompact = false,
     required this.isCurrentSong,
     required this.isPlaying,
     required this.dimColor,
@@ -2769,7 +3116,9 @@ class _SongListTileState extends State<_SongListTile> {
                 ),
                 child: widget.isWide
                     ? _buildWideRow(theme, song)
-                    : _buildNarrowRow(theme, song),
+                    : (widget.isCompact
+                        ? _buildCompactMobileRow(theme, song)
+                        : _buildNarrowRow(theme, song)),
               ),
             ),
           ),
@@ -3035,7 +3384,149 @@ class _SongListTileState extends State<_SongListTile> {
     );
   }
 
-  /// 窄屏模式行内容（< 720px）
+  /// 移动紧凑模式行内容（< 520px，歌名两行宽裕排布 + 行尾显式更多菜单按钮）
+  Widget _buildCompactMobileRow(ThemeData theme, Song song) {
+    final formatUpper = song.format.toUpperCase();
+    final isLossless =
+        formatUpper == 'FLAC' || formatUpper == 'WAV' || formatUpper == 'APE';
+    final subTitle = song.album.isNotEmpty
+        ? '${song.artist} · ${song.album}'
+        : song.artist;
+
+    return Row(
+      children: [
+        // 序号 / 动态播放音波指示器
+        SizedBox(
+          width: 30,
+          child: widget.isCurrentSong
+              ? Align(
+                  alignment: Alignment.centerLeft,
+                  child: PlayingWaveIndicator(
+                    color: theme.colorScheme.primary,
+                    isPlaying: widget.isPlaying,
+                    height: 14,
+                    width: 16,
+                  ),
+                )
+              : Text(
+                  (widget.index + 1).toString().padLeft(2, '0'),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.35),
+                    fontSize: 11.5,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+        ),
+
+        // 标题 + 规格微徽章 + 歌手·专辑
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      song.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: widget.isCurrentSong
+                            ? theme.colorScheme.primary
+                            : Colors.white.withValues(alpha: 0.94),
+                        fontWeight: widget.isCurrentSong
+                            ? FontWeight.w700
+                            : FontWeight.w600,
+                        fontSize: 14,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                  if (formatUpper.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4.5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isLossless
+                            ? Colors.amber.withValues(alpha: 0.14)
+                            : Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: isLossless
+                              ? Colors.amber.withValues(alpha: 0.40)
+                              : Colors.white.withValues(alpha: 0.10),
+                          width: 0.5,
+                        ),
+                      ),
+                      child: Text(
+                        formatUpper,
+                        style: TextStyle(
+                          color: isLossless
+                              ? Colors.amberAccent
+                              : Colors.white.withValues(alpha: 0.55),
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subTitle.isNotEmpty ? subTitle : '未知歌手',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.48),
+                  fontSize: 11.5,
+                  height: 1.2,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 6),
+
+        // 时长
+        Text(
+          _HomePageState._formatDuration(song.duration),
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.42),
+            fontSize: 11,
+            fontFamily: 'monospace',
+          ),
+        ),
+
+        // 触屏端行尾更多按钮（无需悬停或记忆长按）
+        Builder(
+          builder: (btnContext) {
+            return IconButton(
+              icon: const Icon(Icons.more_vert_rounded),
+              iconSize: 18,
+              tooltip: '更多选项',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+              color: Colors.white.withValues(alpha: 0.55),
+              onPressed: () {
+                final box = btnContext.findRenderObject() as RenderBox?;
+                final position = box != null
+                    ? box.localToGlobal(box.size.bottomRight(Offset.zero))
+                    : Offset.zero;
+                widget.onMoreTap(position);
+              },
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  /// 窄屏模式行内容（520px ~ 719px）
   Widget _buildNarrowRow(ThemeData theme, Song song) {
     final formatUpper = song.format.toUpperCase();
     final isLossless =

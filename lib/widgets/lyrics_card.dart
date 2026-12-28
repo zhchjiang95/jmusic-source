@@ -64,14 +64,22 @@ class _LyricsCardDialogState extends State<LyricsCardDialog> {
       });
 
       if (mounted) {
+        final isDesktop =
+            Platform.isWindows || Platform.isMacOS || Platform.isLinux;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('已保存到: ${file.path}'),
-            duration: const Duration(seconds: 3),
-            action: SnackBarAction(
-              label: '打开目录',
-              onPressed: () => _openDirectory(dir.path),
+            content: Text(
+              isDesktop
+                  ? '已保存到: ${file.path}'
+                  : '已保存到 JMusic 文档目录: $fileName',
             ),
+            duration: const Duration(seconds: 3),
+            action: isDesktop
+                ? SnackBarAction(
+                    label: '打开目录',
+                    onPressed: () => _openDirectory(dir.path),
+                  )
+                : null,
           ),
         );
       }
@@ -101,14 +109,19 @@ class _LyricsCardDialogState extends State<LyricsCardDialog> {
 
     return Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 卡片预览
-          RepaintBoundary(
-            key: _cardKey,
-            child: _buildCard(theme),
+          // 卡片预览（窄屏自动等比缩放防溢出，导出仍保持 360px 基准清晰度）
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: RepaintBoundary(
+                key: _cardKey,
+                child: _buildCard(theme),
+              ),
+            ),
           ),
           const SizedBox(height: 16),
           // 操作按钮

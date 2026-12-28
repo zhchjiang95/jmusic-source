@@ -20,7 +20,7 @@ A new Flutter FFI plugin project.
   s.source           = { :path => '.' }
   s.source_files = 'Classes/**/*'
   s.dependency 'Flutter'
-  s.platform = :ios, '11.0'
+  s.platform = :ios, '17.0'
 
   # Flutter.framework does not contain a i386 slice.
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386' }
@@ -40,6 +40,8 @@ A new Flutter FFI plugin project.
     'DEFINES_MODULE' => 'YES',
     # Flutter.framework does not contain a i386 slice.
     'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386',
-    'OTHER_LDFLAGS' => '-force_load ${BUILT_PRODUCTS_DIR}/librust_lib_jmusic.a',
+    # -force_load 加载 Rust 静态库，同时链接 iOS 音频播放、锁屏控制与网络所需的系统框架
+    # 注意：iOS 中 AudioUnit 符号已合入 AudioToolbox，不可单独链接 AudioUnit
+    'OTHER_LDFLAGS' => '-force_load ${BUILT_PRODUCTS_DIR}/librust_lib_jmusic.a -framework AudioToolbox -framework AVFoundation -framework CoreAudio -framework MediaPlayer -framework SystemConfiguration -framework CoreFoundation -framework Security -framework UIKit -framework CoreGraphics',
   }
 end

@@ -17,17 +17,26 @@ class SpeedControlSheet extends ConsumerWidget {
     );
   }
 
-  static const _presets = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+  static const _presets = [0.75, 1.0, 1.10, 1.15, 1.25, 1.5, 1.75];
+
+  /// 格式化快捷倍速标签（确保 1.10 显示为 1.10x）
+  static String _formatPresetLabel(double speed) {
+    if ((speed - 1.10).abs() < 0.001) return '1.10x';
+    return '${speed}x';
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final speed = ref.watch(playbackSpeedProvider);
     final theme = Theme.of(context);
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
         children: [
           // 拖拽指示条
           Center(
@@ -134,7 +143,7 @@ class SpeedControlSheet extends ConsumerWidget {
             children: _presets.map((p) {
               final selected = (speed - p).abs() < 0.01;
               return ChoiceChip(
-                label: Text('${p}x'),
+                label: Text(_formatPresetLabel(p)),
                 selected: selected,
                 onSelected: (_) =>
                     ref.read(playbackSpeedProvider.notifier).setSpeed(p),
@@ -149,14 +158,16 @@ class SpeedControlSheet extends ConsumerWidget {
             }).toList(),
           ),
         ],
+          ),
+        ),
       ),
     );
   }
 
-  /// 吸附到最近的预设值（容差 0.03）
+  /// 吸附到最近的预设值（容差 0.02，避免 1.10x 与 1.15x 互相干扰）
   double _snapToPreset(double value) {
     for (final p in _presets) {
-      if ((value - p).abs() < 0.03) return p;
+      if ((value - p).abs() < 0.02) return p;
     }
     return double.parse(value.toStringAsFixed(2));
   }

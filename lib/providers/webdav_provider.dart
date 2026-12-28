@@ -61,13 +61,33 @@ class WebDavNotifier extends Notifier<WebDavState> {
     }
   }
 
-  /// 添加 WebDAV 配置
-  Future<bool> addConfig(WebDavConfig config) async {
-    // 测试连接
-    final ok = await _service.testConnection(config);
-    if (!ok) {
-      state = state.copyWith(error: '连接失败，请检查地址和账号');
-      return false;
+  /// 测试连接并列出指定路径下的子目录（供目录选择器使用；连接失败返回 null）
+  Future<List<WebDavFile>?> listSubdirectories(
+    WebDavConfig config,
+    String path, {
+    bool isFromHref = false,
+  }) async {
+    final dirs = await _service.listSubdirectories(
+      config,
+      path,
+      isFromHref: isFromHref,
+    );
+    if (dirs == null) {
+      state = state.copyWith(error: '连接或读取目录失败，请检查地址和账号密码');
+      return null;
+    }
+    state = state.copyWith(clearError: true);
+    return dirs;
+  }
+
+  /// 添加 WebDAV 配置（支持携带手动选中的目录列表）
+  Future<bool> addConfig(WebDavConfig config, {bool skipTest = false}) async {
+    if (!skipTest) {
+      final ok = await _service.testConnection(config);
+      if (!ok) {
+        state = state.copyWith(error: '连接失败，请检查地址和账号');
+        return false;
+      }
     }
 
     final configs = [...state.configs, config];
@@ -79,6 +99,16 @@ class WebDavNotifier extends Notifier<WebDavState> {
     return true;
   }
 
+  /// 更新已有 WebDAV 配置的选中目录并重新扫描
+  Future<void> updateConfigDirs(int index, List<String> selectedDirs) async {
+    if (index < 0 || index >= state.configs.length) return;
+    final configs = [...state.configs];
+    configs[index] = configs[index].copyWith(selectedDirs: selectedDirs);
+    await WebDavService.saveConfigs(configs);
+    state = state.copyWith(configs: configs, clearError: true);
+    await scanAll();
+  }
+
   /// 删除 WebDAV 配置
   Future<void> removeConfig(int index) async {
     if (index < 0 || index >= state.configs.length) return;
@@ -88,7 +118,7 @@ class WebDavNotifier extends Notifier<WebDavState> {
     // 移除该源的歌曲
     final removedConfig = state.configs[index];
     final songs = state.songs
-        .where((s) => !s.filePath.startsWith('webdav://${removedConfig.url}'))
+        .where((s) => !s.filePath.startsWith('webdav://${removedConfig.url}|'))
         .toList();
 
     state = state.copyWith(configs: configs, songs: songs);
@@ -111,16 +141,47 @@ class WebDavNotifier extends Notifier<WebDavState> {
   Future<void> _scanConfig(WebDavConfig config) async {
     state = state.copyWith(isScanning: true);
     final newSongs = await _scanConfigSongs(config);
-    final songs = [...state.songs, ...newSongs];
-    state = state.copyWith(isScanning: false, songs: songs);
+    final existingPaths = state.songs.map((s) => s.filePath).toSet();
+    final merged = [
+      ...state.songs,
+      ...newSongs.where((s) => !existingPaths.contains(s.filePath)),
+    ];
+    state = state.copyWith(isScanning: false, songs: merged);
   }
 
-  /// 扫描配置并返回 Song 列表
+  /// 扫描配置并返回 Song 列表（若配置了 selectedDirs 则仅扫描用户勾选的文件夹）
   Future<List<Song>> _scanConfigSongs(WebDavConfig config) async {
     try {
-      final files = await _service.listAllAudioFiles(config, '/');
-      return files.map((f) {
-        final ext = f.name.split('.').last.toLowerCase();
+      final visitedDirs = <String>{};
+      final collectedFiles = <WebDavFile>[];
+
+      if (config.selectedDirs.isEmpty) {
+        final files = await _service.listAllAudioFiles(
+          config,
+          '/',
+          visitedDirs: visitedDirs,
+        );
+        collectedFiles.addAll(files);
+      } else {
+        for (final dir in config.selectedDirs) {
+          final files = await _service.listAllAudioFiles(
+            config,
+            dir,
+            isFromHref: true,
+            visitedDirs: visitedDirs,
+          );
+          collectedFiles.addAll(files);
+        }
+      }
+
+      // 按远程路径去重，防止同时勾选父目录和子目录产生重复条目
+      final seenHrefs = <String>{};
+      final uniqueFiles = collectedFiles.where((f) => seenHrefs.add(f.href));
+
+      return uniqueFiles.map((f) {
+        final ext = f.name.contains('.')
+            ? f.name.split('.').last.toLowerCase()
+            : '';
         final title = f.name.contains('.')
             ? f.name.substring(0, f.name.lastIndexOf('.'))
             : f.name;
@@ -145,7 +206,7 @@ class WebDavNotifier extends Notifier<WebDavState> {
           format: ext,
           songmid: null,
           albummid: null,
-          modifiedAt: BigInt.zero,
+          modifiedAt: BigInt.from(f.timestampSecs),
         );
       }).toList();
     } catch (e) {
@@ -197,6 +258,15 @@ class WebDavNotifier extends Notifier<WebDavState> {
   /// 清理缓存
   Future<void> clearCache() async {
     await _service.clearCache();
+  }
+
+  /// 缓存播放解析出真实时长与标签后，回填更新 WebDAV 歌曲列表中的对应条目
+  void updateSongMetadata(Song updated) {
+    final idx = state.songs.indexWhere((s) => s.filePath == updated.filePath);
+    if (idx < 0) return;
+    final nextSongs = [...state.songs];
+    nextSongs[idx] = updated;
+    state = state.copyWith(songs: nextSongs);
   }
 
   /// 获取缓存大小

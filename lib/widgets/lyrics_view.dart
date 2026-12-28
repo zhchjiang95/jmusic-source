@@ -225,9 +225,13 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                         final verticalPad = widget.isFullScreen
                             ? (constraints.maxHeight * 0.42).clamp(60.0, 320.0)
                             : 16.0;
-                        final horizontalPad = widget.isExpandedStage
-                            ? (constraints.maxWidth * 0.12).clamp(32.0, 140.0)
-                            : 16.0;
+                        final horizontalPad = constraints.maxWidth < 500
+                            ? 4.0
+                            : (widget.isExpandedStage &&
+                                    constraints.maxWidth >= 680
+                                ? (constraints.maxWidth * 0.12)
+                                    .clamp(32.0, 140.0)
+                                : 16.0);
 
                         return SingleChildScrollView(
                           controller: _scrollController,

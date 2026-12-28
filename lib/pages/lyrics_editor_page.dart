@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jmusic/core/responsive.dart';
 import 'package:jmusic/providers/app_providers.dart';
 import 'package:jmusic/widgets/app_back_button.dart';
 import 'package:jmusic/widgets/word_sync_dialog.dart';
@@ -397,8 +398,8 @@ class _LyricsEditorPageState extends ConsumerState<LyricsEditorPage> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         title: const Text('导入歌词', style: TextStyle(fontSize: 16)),
         content: SizedBox(
-          width: 480,
-          height: 300,
+          width: ctx.adaptiveDialogWidth(480),
+          height: ctx.adaptiveDialogMaxHeight(0.45).clamp(200.0, 320.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -472,6 +473,8 @@ class _LyricsEditorPageState extends ConsumerState<LyricsEditorPage> {
     final duration = ref.watch(playerProvider.select((s) => s.duration));
     final currentSong = ref.watch(playerProvider.select((s) => s.currentSong));
 
+    final isCompact = context.isCompact;
+
     return Scaffold(
       backgroundColor: const Color(0xFF0F0F1A),
       appBar: AppBar(
@@ -481,57 +484,133 @@ class _LyricsEditorPageState extends ConsumerState<LyricsEditorPage> {
         title: Text(
           '歌词编辑器${currentSong != null ? " - ${currentSong.title}" : ""}',
           style: const TextStyle(fontSize: 15),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-        actions: [
-          // 导入
-          IconButton(
-            onPressed: _showImportDialog,
-            icon: const Icon(Icons.file_download_outlined, size: 20),
-            tooltip: '导入歌词',
-          ),
-          // 复制全部歌词（带时间戳）
-          IconButton(
-            onPressed: _lines.isNotEmpty ? _copyAllLyricsWithTimestamps : null,
-            icon: const Icon(Icons.copy_rounded, size: 20),
-            tooltip: '复制所有歌词（带时间戳）',
-          ),
-          // 整体偏移
-          IconButton(
-            onPressed: _lines.isNotEmpty ? _showOffsetDialog : null,
-            icon: const Icon(Icons.timer_outlined, size: 20),
-            tooltip: '整体时间偏移',
-          ),
-          // 应用到播放器
-          IconButton(
-            onPressed: _lines.isNotEmpty ? _applyToPlayer : null,
-            icon: const Icon(Icons.play_circle_outline, size: 20),
-            tooltip: '应用到播放器（不保存文件）',
-          ),
-          // 保存
-          IconButton(
-            onPressed: _isDirty && _lines.isNotEmpty ? _save : null,
-            icon: Icon(
-              Icons.save,
-              size: 20,
-              color: _isDirty ? theme.colorScheme.primary : null,
-            ),
-            tooltip: '保存并内嵌到文件',
-          ),
-        ],
+        actions: isCompact
+            ? [
+                // 窄屏保留最核心的保存按钮，其余操作收敛到更多菜单，保证标题可读
+                IconButton(
+                  onPressed: _isDirty && _lines.isNotEmpty ? _save : null,
+                  icon: Icon(
+                    Icons.save,
+                    size: 20,
+                    color: _isDirty ? theme.colorScheme.primary : null,
+                  ),
+                  tooltip: '保存并内嵌到文件',
+                ),
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_vert_rounded, size: 20),
+                  color: const Color(0xFF1E1E2E),
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'import':
+                        _showImportDialog();
+                      case 'copy':
+                        if (_lines.isNotEmpty) _copyAllLyricsWithTimestamps();
+                      case 'offset':
+                        if (_lines.isNotEmpty) _showOffsetDialog();
+                      case 'apply':
+                        if (_lines.isNotEmpty) _applyToPlayer();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
+                      value: 'import',
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.file_download_outlined, size: 18),
+                        title: Text('导入歌词'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'copy',
+                      enabled: _lines.isNotEmpty,
+                      child: const ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.copy_rounded, size: 18),
+                        title: Text('复制全部歌词（带时间戳）'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'offset',
+                      enabled: _lines.isNotEmpty,
+                      child: const ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.timer_outlined, size: 18),
+                        title: Text('整体时间偏移'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'apply',
+                      enabled: _lines.isNotEmpty,
+                      child: const ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.play_circle_outline, size: 18),
+                        title: Text('应用到播放器（不保存文件）'),
+                      ),
+                    ),
+                  ],
+                ),
+              ]
+            : [
+                // 导入
+                IconButton(
+                  onPressed: _showImportDialog,
+                  icon: const Icon(Icons.file_download_outlined, size: 20),
+                  tooltip: '导入歌词',
+                ),
+                // 复制全部歌词（带时间戳）
+                IconButton(
+                  onPressed:
+                      _lines.isNotEmpty ? _copyAllLyricsWithTimestamps : null,
+                  icon: const Icon(Icons.copy_rounded, size: 20),
+                  tooltip: '复制所有歌词（带时间戳）',
+                ),
+                // 整体偏移
+                IconButton(
+                  onPressed: _lines.isNotEmpty ? _showOffsetDialog : null,
+                  icon: const Icon(Icons.timer_outlined, size: 20),
+                  tooltip: '整体时间偏移',
+                ),
+                // 应用到播放器
+                IconButton(
+                  onPressed: _lines.isNotEmpty ? _applyToPlayer : null,
+                  icon: const Icon(Icons.play_circle_outline, size: 20),
+                  tooltip: '应用到播放器（不保存文件）',
+                ),
+                // 保存
+                IconButton(
+                  onPressed: _isDirty && _lines.isNotEmpty ? _save : null,
+                  icon: Icon(
+                    Icons.save,
+                    size: 20,
+                    color: _isDirty ? theme.colorScheme.primary : null,
+                  ),
+                  tooltip: '保存并内嵌到文件',
+                ),
+              ],
       ),
-      body: Column(
-        children: [
-          // 播放控制栏
-          _buildPlaybackBar(theme, isPlaying, position, duration),
-          // 打轴工具栏
-          _buildStampToolbar(theme, position),
-          // 歌词行列表
-          Expanded(
-            child: _lines.isEmpty
-                ? _buildEmptyState(theme)
-                : _buildLinesList(theme),
-          ),
-        ],
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            // 播放控制栏
+            _buildPlaybackBar(theme, isPlaying, position, duration),
+            // 打轴工具栏
+            _buildStampToolbar(theme, position),
+            // 歌词行列表
+            Expanded(
+              child: _lines.isEmpty
+                  ? _buildEmptyState(theme)
+                  : _buildLinesList(theme),
+            ),
+          ],
+        ),
       ),
     );
   }

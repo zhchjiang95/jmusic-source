@@ -83,14 +83,22 @@ class _ListeningReportPageState extends State<ListeningReportPage> {
       await file.writeAsBytes(pngBytes);
 
       if (mounted) {
+        final isDesktop =
+            Platform.isWindows || Platform.isMacOS || Platform.isLinux;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('已保存: ${file.path}'),
-            duration: const Duration(seconds: 3),
-            action: SnackBarAction(
-              label: '打开目录',
-              onPressed: () => _openDirectory(dir.path),
+            content: Text(
+              isDesktop
+                  ? '已保存: ${file.path}'
+                  : '已保存到 JMusic 文档目录: $fileName',
             ),
+            duration: const Duration(seconds: 3),
+            action: isDesktop
+                ? SnackBarAction(
+                    label: '打开目录',
+                    onPressed: () => _openDirectory(dir.path),
+                  )
+                : null,
           ),
         );
       }
@@ -126,14 +134,22 @@ class _ListeningReportPageState extends State<ListeningReportPage> {
       }
 
       if (mounted) {
+        final isDesktop =
+            Platform.isWindows || Platform.isMacOS || Platform.isLinux;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('已保存 $saved 张报告图片'),
-            duration: const Duration(seconds: 3),
-            action: SnackBarAction(
-              label: '打开目录',
-              onPressed: () => _openDirectory(dir.path),
+            content: Text(
+              isDesktop
+                  ? '已保存 $saved 张报告图片'
+                  : '已保存 $saved 张报告图片到 JMusic 文档目录',
             ),
+            duration: const Duration(seconds: 3),
+            action: isDesktop
+                ? SnackBarAction(
+                    label: '打开目录',
+                    onPressed: () => _openDirectory(dir.path),
+                  )
+                : null,
           ),
         );
       }
@@ -258,14 +274,17 @@ class _ListeningReportPageState extends State<ListeningReportPage> {
               ),
             ),
           ),
-          // 底部提示
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Text(
-              '← 左右滑动翻页 →',
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.3),
-                fontSize: 12,
+          // 底部提示（保留手机底部安全区）
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Text(
+                '← 左右滑动翻页 →',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.3),
+                  fontSize: 12,
+                ),
               ),
             ),
           ),
@@ -747,24 +766,30 @@ class _WrappedCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 340,
-      height: 520,
-      margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-      decoration: BoxDecoration(
-        gradient: gradient,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.4),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
+    // 使用 FittedBox 保证小屏/横屏不溢出，同时维持 340×520 原始导出画布比例
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Container(
+          width: 340,
+          height: 520,
+          decoration: BoxDecoration(
+            gradient: gradient,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.4),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
-        child: child,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+            child: child,
+          ),
+        ),
       ),
     );
   }

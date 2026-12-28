@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jmusic/core/responsive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:jmusic/src/rust/api/simple.dart' as rust_simple;
 import 'package:jmusic/src/rust/models/song.dart';
@@ -145,38 +146,49 @@ class _ExportDialogState extends ConsumerState<ExportDialog> {
     return Dialog(
       backgroundColor: const Color(0xFF1E1E2E),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: context.isCompact ? 16 : 24,
+        vertical: 20,
+      ),
       child: Container(
-        width: 440,
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 标题栏
-            Row(
-              children: [
-                Icon(Icons.transform_rounded, color: primaryColor, size: 24),
-                const SizedBox(width: 10),
-                Text(
-                  '音频格式转换',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
+        width: context.adaptiveDialogWidth(440),
+        constraints: BoxConstraints(
+          maxHeight: context.adaptiveDialogMaxHeight(0.85),
+        ),
+        padding: EdgeInsets.all(context.isCompact ? 18 : 24),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 标题栏
+              Row(
+                children: [
+                  Icon(Icons.transform_rounded, color: primaryColor, size: 24),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '音频格式转换',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18,
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
+                ],
+              ),
+              const SizedBox(height: 16),
 
-            // 音频信息及转换状态分支
-            if (_isConverting)
-              _buildProgressView(primaryColor)
-            else if (_isSuccess)
-              _buildSuccessView(theme, primaryColor)
-            else
-              _buildSetupView(theme, primaryColor),
-          ],
+              // 音频信息及转换状态分支
+              if (_isConverting)
+                _buildProgressView(primaryColor)
+              else if (_isSuccess)
+                _buildSuccessView(theme, primaryColor)
+              else
+                _buildSetupView(theme, primaryColor),
+            ],
+          ),
         ),
       ),
     );

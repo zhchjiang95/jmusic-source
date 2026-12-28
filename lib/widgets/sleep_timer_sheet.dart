@@ -13,7 +13,8 @@ class SleepTimerSheet extends ConsumerStatefulWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (_) => const SleepTimerSheet(),
+      isScrollControlled: true,
+      builder: (_) => const SafeArea(top: false, child: SingleChildScrollView(child: SleepTimerSheet())),
     );
   }
 

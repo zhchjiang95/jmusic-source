@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:jmusic/core/responsive.dart';
 import 'package:jmusic/providers/app_providers.dart';
 import 'package:jmusic/providers/lyrics_alignment.dart';
 import 'package:jmusic/providers/playback_speed.dart';
@@ -37,29 +38,39 @@ class PlayerPage extends ConsumerStatefulWidget {
 }
 
 class _PlayerPageState extends ConsumerState<PlayerPage> {
-  /// 是否处于页内“纯享全屏歌词”模式（收起左侧封面舞台，歌词居中铺满）
+  /// 是否处于页内“纯享全屏歌词”模式（宽屏：收起左侧封面舞台，歌词居中铺满）
   bool _isPureLyricsMode = false;
 
-  /// 操作按钮与控制栏是否可见（静止 3 秒或鼠标移出窗口后自动隐藏）
+  /// 移动端紧凑双页舞台控制器（第 0 页：大封面/黑胶舞台，第 1 页：沉浸逐字歌词）
+  final PageController _mobilePageController = PageController();
+  int _mobilePageIndex = 0;
+
+  /// 操作按钮与控制栏是否可见（桌面端静止 3 秒或鼠标移出窗口后自动隐藏；移动端常显）
   bool _controlsVisible = true;
 
   /// 自动隐藏计时器
   Timer? _hideTimer;
 
+  bool get _isMobilePlatform => Platform.isIOS || Platform.isAndroid;
+
   @override
   void initState() {
     super.initState();
-    _startHideTimer();
+    if (!_isMobilePlatform) {
+      _startHideTimer();
+    }
   }
 
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _mobilePageController.dispose();
     super.dispose();
   }
 
-  /// 启动或重置 3 秒无操作自动隐藏计时器
+  /// 启动或重置 3 秒无操作自动隐藏计时器（仅桌面端生效，避免触屏手机误隐藏操作栏）
   void _startHideTimer() {
+    if (_isMobilePlatform) return;
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
       if (mounted && _controlsVisible) {
@@ -72,6 +83,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   /// 鼠标移入、移动、点击或滚轮操作时唤醒全部控制按钮
   void _onUserPointerActivity() {
+    if (_isMobilePlatform) return;
     if (!_controlsVisible) {
       setState(() {
         _controlsVisible = true;
@@ -82,11 +94,25 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   /// 鼠标移出窗口时立即隐藏操作按钮，保持画面纯粹干净
   void _onPointerExit() {
+    if (_isMobilePlatform) return;
     _hideTimer?.cancel();
     if (mounted && _controlsVisible) {
       setState(() {
         _controlsVisible = false;
       });
+    }
+  }
+
+  /// 在移动端双页舞台中平滑切换「封面舞台 ↔ 歌词流」
+  void _switchMobilePage(int index) {
+    if (_mobilePageController.hasClients) {
+      _mobilePageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      setState(() => _mobilePageIndex = index);
     }
   }
 
@@ -417,6 +443,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   }
 
   /// 窄窗口响应式紧凑布局（窗口宽度 < 740px 时优雅降级）
+  /// 构建窄屏/移动端双页滑动舞台（左页：大封面/黑胶舞台 + 歌词速览；右页：沉浸逐字歌词流）
   Widget _buildCompactVerticalStage({
     required BuildContext context,
     required WidgetRef ref,
@@ -428,63 +455,98 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     required ThemeData theme,
   }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
       child: Column(
         children: [
-          // 紧凑型头部：小封面 + 歌曲信息
-          if (!_isPureLyricsMode)
-            Row(
+          // 中部双页滑动主舞台
+          Expanded(
+            child: PageView(
+              controller: _mobilePageController,
+              onPageChanged: (index) {
+                setState(() => _mobilePageIndex = index);
+              },
               children: [
-                GestureDetector(
-                  onTap: () =>
-                      ref.read(playerVisualStyleProvider.notifier).next(),
-                  child: SizedBox(
-                    width: 76,
-                    height: 76,
-                    child: _InteractiveAlbumStage(
-                      style: visualStyle,
-                      isPlaying: isPlaying,
-                      controlsVisible: _controlsVisible,
-                      maxStageSize: 76,
-                      onTap: () =>
-                          ref.read(playerVisualStyleProvider.notifier).next(),
-                    ),
-                  ),
+                // 第 0 页：大封面 / 黑胶主舞台 + 歌曲信息 + 当前歌词速览
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final stageSize = math
+                        .min(constraints.maxWidth * 0.78, constraints.maxHeight * 0.56)
+                        .clamp(160.0, 320.0);
+
+                    return Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // 居中大尺寸封面 / 黑胶舞台
+                        Expanded(
+                          child: Center(
+                            child: _InteractiveAlbumStage(
+                              style: visualStyle,
+                              isPlaying: isPlaying,
+                              controlsVisible: true,
+                              maxStageSize: stageSize,
+                              onTap: () => ref
+                                  .read(playerVisualStyleProvider.notifier)
+                                  .next(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        // 歌曲抬头信息
+                        _buildEditorialHeader(
+                          context: context,
+                          ref: ref,
+                          currentSong: currentSong,
+                          theme: theme,
+                          isCompact: true,
+                        ),
+                        const SizedBox(height: 10),
+                        // 单行当前歌词速览（点击平滑切到第 1 页全屏逐字歌词）
+                        _buildCompactLyricsTeaser(theme),
+                        const SizedBox(height: 8),
+                      ],
+                    );
+                  },
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: _buildEditorialHeader(
-                    context: context,
-                    ref: ref,
-                    currentSong: currentSong,
-                    theme: theme,
-                    isCompact: true,
-                  ),
+
+                // 第 1 页：沉浸逐字歌词流
+                Column(
+                  children: [
+                    // 精简歌曲小抬头
+                    if (currentSong != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          '${currentSong.title}  ·  ${currentSong.artist}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.55),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: LyricsView(
+                        isFullScreen: true,
+                        isExpandedStage: false,
+                        controlsVisible: true,
+                        onSearchLyrics: currentSong != null
+                            ? () =>
+                                _showSearchLyricsOptions(context, currentSong.title)
+                            : null,
+                      ),
+                    ),
+                  ],
                 ),
               ],
-            )
-          else
-            _buildEditorialHeader(
-              context: context,
-              ref: ref,
-              currentSong: currentSong,
-              theme: theme,
-              isCompact: true,
-            ),
-          const SizedBox(height: 10),
-          // 中部完整逐字歌词
-          Expanded(
-            child: LyricsView(
-              isFullScreen: true,
-              isExpandedStage: _isPureLyricsMode,
-              controlsVisible: _controlsVisible,
-              onSearchLyrics: currentSong != null
-                  ? () => _showSearchLyricsOptions(context, currentSong.title)
-                  : null,
             ),
           ),
-          const SizedBox(height: 10),
-          // 底部声学控制舱（常驻显示，鼠标静止隐藏顶部按钮时透明度同步降为 0.6）
+
+          const SizedBox(height: 8),
+
+          // 底部常驻声学控制舱（移动端始终保持清晰可见）
           AnimatedOpacity(
             duration: const Duration(milliseconds: 300),
             curve: Curves.easeOutCubic,
@@ -501,6 +563,68 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ),
         ],
       ),
+    );
+  }
+
+  /// 移动端封面页底部的单行歌词速览条（点击切至全屏逐字歌词页）
+  Widget _buildCompactLyricsTeaser(ThemeData theme) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final lyrics = ref.watch(playerProvider.select((s) => s.lyrics));
+        final position = ref.watch(playerProvider.select((s) => s.position));
+        String lineText = '左滑或轻触查看逐字歌词';
+        if (lyrics != null && lyrics.lines.isNotEmpty) {
+          final ms = position.inMilliseconds;
+          for (int i = lyrics.lines.length - 1; i >= 0; i--) {
+            if (lyrics.lines[i].timeMs.toInt() <= ms) {
+              final text = lyrics.lines[i].text.trim();
+              if (text.isNotEmpty) lineText = text;
+              break;
+            }
+          }
+        }
+        return GestureDetector(
+          onTap: () => _switchMobilePage(1),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.08),
+                width: 0.6,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.lyrics_outlined,
+                  size: 14,
+                  color: theme.colorScheme.primary.withValues(alpha: 0.85),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    lineText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.78),
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: Colors.white.withValues(alpha: 0.35),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -603,16 +727,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     );
   }
 
-  /// 顶部先锋导航与模式工具栏（严格避让 macOS 交通灯）
+  /// 顶部先锋导航与模式工具栏（宽屏展示全套胶囊按钮；窄屏精简为下拉 + 页面切换胶囊 + 更多，彻底杜绝溢出）
   Widget _buildTopBar(
     BuildContext context,
     WidgetRef ref,
     PlayerVisualStyle visualStyle,
     ThemeData theme,
   ) {
+    final isWide = context.screenWidth >= 740;
     final topPadding = Platform.isMacOS ? 12.0 : 8.0;
-    final leftPadding = Platform.isMacOS ? 84.0 : 20.0;
-    final rightPadding = 24.0;
+    final leftPadding = Platform.isMacOS ? 84.0 : (isWide ? 20.0 : 16.0);
+    final rightPadding = isWide ? 24.0 : 16.0;
 
     final styleLabel = switch (visualStyle) {
       PlayerVisualStyle.blur => '流光模糊',
@@ -625,6 +750,85 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       PlayerVisualStyle.vinyl => Icons.album_rounded,
       PlayerVisualStyle.standard => Icons.auto_awesome_rounded,
     };
+
+    // 窄屏/移动端精简顶栏（封面/歌词切换胶囊严格绝对水平居中，不随左右按钮数偏移）
+    if (!isWide) {
+      return Padding(
+        padding: EdgeInsets.only(
+          top: topPadding,
+          bottom: 4.0,
+          left: leftPadding,
+          right: rightPadding,
+        ),
+        child: SizedBox(
+          height: 36,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Row(
+                children: [
+                  _buildGlassIconButton(
+                    onTap: () => Navigator.of(context).pop(),
+                    icon: Icons.keyboard_arrow_down_rounded,
+                    tooltip: '收起播放页',
+                  ),
+                  const Spacer(),
+                  _buildGlassIconButton(
+                    onTap: () =>
+                        ref.read(playerVisualStyleProvider.notifier).next(),
+                    icon: styleIcon,
+                    tooltip: '视觉风格: $styleLabel',
+                  ),
+                  const SizedBox(width: 8),
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final isCasting = ref.watch(
+                        castProvider.select((s) => s.isCasting),
+                      );
+                      final timerActive = ref.watch(
+                        sleepTimerProvider.select((s) => s.isActive),
+                      );
+                      return Badge(
+                        isLabelVisible: isCasting || timerActive,
+                        smallSize: 8,
+                        backgroundColor: theme.colorScheme.primary,
+                        child: _buildGlassIconButton(
+                          onTap: () => _showMoreOptionsSheet(context, ref),
+                          icon: Icons.more_horiz_rounded,
+                          tooltip: '更多选项',
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              // 绝对水平居中的 封面 / 歌词 双页切换胶囊
+              Center(
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.12),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildCompactTabChip('封面', 0, theme),
+                      _buildCompactTabChip('歌词', 1, theme),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Padding(
       padding: EdgeInsets.only(
@@ -724,6 +928,32 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     );
   }
 
+  /// 移动端顶栏居中切换胶囊子项（封面 / 歌词）
+  Widget _buildCompactTabChip(String label, int index, ThemeData theme) {
+    final selected = _mobilePageIndex == index;
+    return GestureDetector(
+      onTap: () => _switchMobilePage(index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        decoration: BoxDecoration(
+          color: selected
+              ? theme.colorScheme.primary.withValues(alpha: 0.28)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? Colors.white : Colors.white54,
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 右侧顶部：杂志级先锋排版歌曲头部（Editorial Header）
   Widget _buildEditorialHeader({
     required BuildContext context,
@@ -745,20 +975,30 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
     final String albumName = (currentSong?.album ?? '').toString().trim();
 
-    final crossAlign = alignment.crossAxisAlignment;
-    final textAlign = alignment.textAlign;
+    // 手机封面页固定撑满宽度并左对齐，避免随文本长度漂移；宽屏沿用歌词对齐方式
+    final crossAlign =
+        isCompact ? CrossAxisAlignment.start : alignment.crossAxisAlignment;
+    final textAlign = isCompact ? TextAlign.left : alignment.textAlign;
+    final wrapAlign = switch (crossAlign) {
+      CrossAxisAlignment.center => WrapAlignment.center,
+      CrossAxisAlignment.end => WrapAlignment.end,
+      _ => WrapAlignment.start,
+    };
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Column(
-        crossAxisAlignment: crossAlign,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // 1. 顶部声学规格与元数据徽章栏 (Eyebrow Badges)
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
+    return SizedBox(
+      width: double.infinity,
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: isCompact ? 4 : 12),
+        child: Column(
+          crossAxisAlignment: crossAlign,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 1. 顶部声学规格与元数据徽章栏 (Eyebrow Badges)
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: wrapAlign,
+              crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (formatUpper.isNotEmpty)
                 Container(
@@ -944,6 +1184,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1509,6 +1750,81 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                // 0. 窄屏收纳项：歌词对齐 & 歌词编辑器（确保移动端功能完整可达）
+                if (context.screenWidth < 740) ...[
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final alignment = ref.watch(lyricsAlignmentProvider);
+                      return ListTile(
+                        leading: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.05),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            alignment.icon,
+                            color: Colors.white70,
+                            size: 22,
+                          ),
+                        ),
+                        title: const Text(
+                          '歌词对齐方式',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                        subtitle: Text(
+                          '当前：${alignment.label}（点击切换）',
+                          style: const TextStyle(
+                            color: Colors.white38,
+                            fontSize: 12,
+                          ),
+                        ),
+                        trailing: const Icon(
+                          Icons.chevron_right_rounded,
+                          color: Colors.white38,
+                        ),
+                        onTap: () {
+                          ref.read(lyricsAlignmentProvider.notifier).cycle();
+                        },
+                      );
+                    },
+                  ),
+                  ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.edit_note_rounded,
+                        color: Colors.white70,
+                        size: 22,
+                      ),
+                    ),
+                    title: const Text(
+                      '歌词编辑器 / 逐字打轴',
+                      style: TextStyle(color: Colors.white, fontSize: 15),
+                    ),
+                    subtitle: const Text(
+                      '编辑 LRC 歌词与调整时间轴',
+                      style: TextStyle(color: Colors.white38, fontSize: 12),
+                    ),
+                    trailing: const Icon(
+                      Icons.chevron_right_rounded,
+                      color: Colors.white38,
+                    ),
+                    onTap: () {
+                      Navigator.pop(modalContext);
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const LyricsEditorPage(),
+                        ),
+                      );
+                    },
+                  ),
+                ],
 
                 // 1. DLNA 投放选项
                 Consumer(

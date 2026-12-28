@@ -168,11 +168,12 @@ class _FullscreenLyricsPageState extends ConsumerState<FullscreenLyricsPage> {
                       child: LyricsView(isFullScreen: true),
                     ),
 
-                    // 4. 顶部水平居中悬浮返回与歌曲信息栏
+                    // 4. 顶部水平居中悬浮返回与歌曲信息栏（叠加安全区，避让刘海与灵动岛）
                     Positioned(
-                      top: Platform.isMacOS ? 16.0 : 12.0,
-                      left: 0,
-                      right: 0,
+                      top: MediaQuery.paddingOf(context).top +
+                          (Platform.isMacOS ? 16.0 : 10.0),
+                      left: 12,
+                      right: 12,
                       child: Center(
                         child: AnimatedSlide(
                           offset: _controlsVisible
@@ -193,11 +194,11 @@ class _FullscreenLyricsPageState extends ConsumerState<FullscreenLyricsPage> {
                       ),
                     ),
 
-                    // 5. 底部水平居中悬浮播放控制栏
+                    // 5. 底部水平居中悬浮播放控制栏（叠加底部安全区避让 Home Indicator）
                     Positioned(
-                      bottom: 24.0,
-                      left: 0,
-                      right: 0,
+                      bottom: MediaQuery.paddingOf(context).bottom + 20.0,
+                      left: 12,
+                      right: 12,
                       child: Center(
                         child: AnimatedSlide(
                           offset: _controlsVisible
@@ -275,34 +276,38 @@ class _FullscreenLyricsPageState extends ConsumerState<FullscreenLyricsPage> {
             color: Colors.white.withValues(alpha: 0.18),
           ),
           const SizedBox(width: 12),
-          // 居中显示的歌曲标题与歌手
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Text(
-                  song?.title ?? '',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (song != null && song.artist.isNotEmpty)
+          // 居中显示的歌曲标题与歌手（窄屏动态收缩防溢出）
+          Flexible(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: (MediaQuery.sizeOf(context).width - 170).clamp(120.0, 360.0),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
                   Text(
-                    song.artist,
+                    song?.title ?? '',
                     style: const TextStyle(
-                      color: Colors.white60,
-                      fontSize: 11,
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-              ],
+                  if (song != null && song.artist.isNotEmpty)
+                    Text(
+                      song.artist,
+                      style: const TextStyle(
+                        color: Colors.white60,
+                        fontSize: 11,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
             ),
           ),
           const SizedBox(width: 12),

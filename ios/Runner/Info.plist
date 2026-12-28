@@ -53,6 +53,25 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+	<!-- 允许锁屏和切后台继续播放音频 -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<!-- 在 iPhone「文件」App（我的 iPhone -> JMusic）与 Mac 访达中暴露文档目录，方便直接拖放音乐 -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<!-- 局域网权限说明（用于 WebDAV 局域网 NAS、DLNA 投屏、Web 遥控） -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于连接局域网内的 WebDAV 音乐源、DLNA 播放设备或使用局域网遥控功能。</string>
+	<!-- 允许访问局域网内的 HTTP 服务（如本地 NAS WebDAV / DLNA 设备） -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

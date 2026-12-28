@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:jmusic/core/responsive.dart';
 import 'package:jmusic/widgets/app_back_button.dart';
 import 'package:jmusic/services/achievement_service.dart';
 
@@ -67,20 +68,23 @@ class _AchievementsPageState extends State<AchievementsPage> {
   Widget _buildContent(ThemeData theme) {
     final categories = AchievementCategory.values;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 进度总览
-          _buildOverview(theme),
-          const SizedBox(height: 20),
-          // 按类别展示
-          for (final category in categories) ...[
-            _buildCategorySection(category, theme),
-            const SizedBox(height: 16),
+    return CenteredContentConstraint(
+      maxWidth: 920,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // 进度总览
+            _buildOverview(theme),
+            const SizedBox(height: 20),
+            // 按类别展示
+            for (final category in categories) ...[
+              _buildCategorySection(category, theme),
+              const SizedBox(height: 16),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

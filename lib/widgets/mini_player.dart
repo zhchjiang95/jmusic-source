@@ -110,13 +110,19 @@ class MiniPlayer extends ConsumerWidget {
                       );
                     },
                   ),
-                  // 主体内容区
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final isWide = constraints.maxWidth >= 560;
-                        return Row(
+                  // 主体内容区（根据宽度三档自适应：窄屏突出歌名+核心播控，宽屏保留完整时间与投屏）
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isWide = constraints.maxWidth >= 560;
+                      final isCompact = constraints.maxWidth < 430;
+                      return Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          isCompact ? 10 : 14,
+                          isCompact ? 8 : 9,
+                          isCompact ? 8 : 14,
+                          isCompact ? 8 : 9,
+                        ),
+                        child: Row(
                           children: [
                             // 专辑封面（独立 Consumer，仅在 coverData 变化时重建）
                             Hero(
@@ -127,10 +133,10 @@ class MiniPlayer extends ConsumerWidget {
                                     playerProvider.select((s) => s.coverData),
                                   );
                                   return Container(
-                                    width: 46,
-                                    height: 46,
+                                    width: isCompact ? 42 : 46,
+                                    height: isCompact ? 42 : 46,
                                     decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(12),
+                                      borderRadius: BorderRadius.circular(11),
                                       boxShadow: [
                                         BoxShadow(
                                           color: theme.colorScheme.primary
@@ -176,7 +182,7 @@ class MiniPlayer extends ConsumerWidget {
                                 },
                               ),
                             ),
-                            const SizedBox(width: 14),
+                            SizedBox(width: isCompact ? 10 : 14),
                             // 歌曲标题 + 规格徽章 + 歌手信息
                             Expanded(
                               child: Column(
@@ -198,7 +204,7 @@ class MiniPlayer extends ConsumerWidget {
                                           ),
                                         ),
                                       ),
-                                      if (formatUpper.isNotEmpty) ...[
+                                      if (formatUpper.isNotEmpty && !isCompact) ...[
                                         const SizedBox(width: 8),
                                         Container(
                                           padding: const EdgeInsets.symmetric(
@@ -295,23 +301,25 @@ class MiniPlayer extends ConsumerWidget {
                               ),
                               const SizedBox(width: 12),
                             ],
-                            // 上一首按钮
-                            IconButton(
-                              onPressed: () =>
-                                  ref.read(playerProvider.notifier).previous(),
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(
-                                Icons.skip_previous_rounded,
-                                color: Colors.white70,
-                                size: 24,
+                            // 上一首按钮（手机超窄屏隐藏以保证歌名可读，进入播放页或左滑切歌）
+                            if (!isCompact) ...[
+                              IconButton(
+                                onPressed: () =>
+                                    ref.read(playerProvider.notifier).previous(),
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(
+                                  Icons.skip_previous_rounded,
+                                  color: Colors.white70,
+                                  size: 24,
+                                ),
+                                tooltip: '上一首',
                               ),
-                              tooltip: '上一首',
-                            ),
-                            const SizedBox(width: 4),
+                              const SizedBox(width: 4),
+                            ],
                             // 播放/暂停主发光圆钮（与播放页控制舱风格统一）
                             Container(
-                              width: 40,
-                              height: 40,
+                              width: isCompact ? 36 : 40,
+                              height: isCompact ? 36 : 40,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: theme.colorScheme.primary,
@@ -335,51 +343,53 @@ class MiniPlayer extends ConsumerWidget {
                                       ? Icons.pause_rounded
                                       : Icons.play_arrow_rounded,
                                   color: Colors.white,
-                                  size: 24,
+                                  size: isCompact ? 22 : 24,
                                 ),
                                 tooltip: isPlaying ? '暂停' : '播放',
                               ),
                             ),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 2),
                             // 下一首按钮
                             IconButton(
                               onPressed: () =>
                                   ref.read(playerProvider.notifier).next(),
                               visualDensity: VisualDensity.compact,
-                              icon: const Icon(
+                              icon: Icon(
                                 Icons.skip_next_rounded,
                                 color: Colors.white70,
-                                size: 24,
+                                size: isCompact ? 22 : 24,
                               ),
                               tooltip: '下一首',
                             ),
-                            const SizedBox(width: 6),
-                            // DLNA 投放按钮
-                            Consumer(
-                              builder: (context, ref, _) {
-                                final isCasting = ref.watch(
-                                  castProvider.select((s) => s.isCasting),
-                                );
-                                return IconButton(
-                                  onPressed: () => showCastSheet(context),
-                                  visualDensity: VisualDensity.compact,
-                                  tooltip: 'DLNA 投放',
-                                  icon: Icon(
-                                    isCasting
-                                        ? Icons.cast_connected_rounded
-                                        : Icons.cast_rounded,
-                                    color: isCasting
-                                        ? theme.colorScheme.primary
-                                        : Colors.white54,
-                                    size: 19,
-                                  ),
-                                );
-                              },
-                            ),
+                            // DLNA 投放按钮（窄屏收进播放页更多菜单，避免挤压标题）
+                            if (!isCompact) ...[
+                              const SizedBox(width: 4),
+                              Consumer(
+                                builder: (context, ref, _) {
+                                  final isCasting = ref.watch(
+                                    castProvider.select((s) => s.isCasting),
+                                  );
+                                  return IconButton(
+                                    onPressed: () => showCastSheet(context),
+                                    visualDensity: VisualDensity.compact,
+                                    tooltip: 'DLNA 投放',
+                                    icon: Icon(
+                                      isCasting
+                                          ? Icons.cast_connected_rounded
+                                          : Icons.cast_rounded,
+                                      color: isCasting
+                                          ? theme.colorScheme.primary
+                                          : Colors.white54,
+                                      size: 19,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
                           ],
-                        );
-                      },
-                    ),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
