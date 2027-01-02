@@ -1,12 +1,12 @@
 # 🎵 JMusic
 
-一个使用 Flutter + Rust 构建的跨平台本地音乐播放器，支持在线歌词和专辑封面获取。
+一个使用 Flutter + Rust 构建的跨平台本地音乐播放器，支持歌词和专辑封面等元数据编辑写入，歌词逐行、逐字打轴及卡拉OK动态歌词显示。
 
 ## ✨ 功能特性
 
 - 🎶 **本地音乐播放** — 支持 MP3 / FLAC / WAV / OGG 等主流格式
 - 📂 **目录扫描** — 选择音乐目录自动扫描并建立歌曲库
-- ☁️ **WebDAV 音乐源** — 添加 WebDAV 地址（坚果云/Nextcloud/NAS/自建 `video-server` 等）直接播放云端音乐，支持连接后浏览并手动勾选指定文件夹（含逐级子目录与面包屑导航），自动本地缓存
+- ☁️ **WebDAV 音乐源** — 添加 WebDAV 地址（坚果云/Nextcloud/NAS/自建 [video-server](https://github.com/zhchjiang95/video-webdav) 等）直接播放云端音乐，支持连接后浏览并手动勾选指定文件夹（含逐级子目录与面包屑导航），自动本地缓存
 - 🕒 **创建时间倒序曲库** — 歌曲列表自动按音乐文件创建时间降序排列（最近创建的排在最前；不支持创建时间的系统自动回退修改时间），本地与 WebDAV 云端曲目统一排序
 - 🔍 **元数据与歌词** — 自动解析音频文件源内嵌的高清专辑封面与 LRC 歌词，支持手动编辑并写入源文件
 - 📝 **歌词同步与卡拉OK逐字渐变** — 实时解析与展示 LRC 歌词；检测到逐字时间戳（Enhanced LRC / YRC）时自动启用丝滑卡拉OK逐字平滑颜色渐变（基于 ShaderMask 局部染色），无逐字数据时优雅降级为整行高亮变色
@@ -54,18 +54,6 @@
 |             全屏歌词              |            桌面悬浮歌词（Windows）             |
 | :-------------------------------: | :--------------------------------------------: |
 | ![全屏歌词](screenshots/fullscreen-lyrics.png) | ![桌面歌词](screenshots/desktop-lyrics.jpeg) |
-
-### macOS 菜单栏歌词
-
-<p align="center">
-  <img src="screenshots/menubar-lyrics.jpeg" alt="macOS 菜单栏歌词" width="600" />
-</p>
-
-### A-B 复读 & 歌词编辑器
-
-|             A-B 复读循环              |             歌词编辑器（打轴）              |
-| :-----------------------------------: | :----------------------------------------: |
-| ![A-B复读](screenshots/ab-loop.png) | ![歌词编辑器](screenshots/lyrics-editor.png) |
 
 ### iOS APP界面
 
