@@ -29,8 +29,12 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+        // 仅在未启用 --split-per-abi 时设置 abiFilters，避免与 AGP splits.abi 冲突导致构建失败
+        val splitPerAbi = project.findProperty("split-per-abi")?.toString()?.toBoolean() ?: false
+        if (!splitPerAbi) {
+            ndk {
+                abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+            }
         }
     }
 
