@@ -45,6 +45,15 @@
 > - 同一台 iPhone 最多同时安装 3 个免费自签应用；
 > - 若不想每周插线，也可配合 **SideStore** 在手机上通过 Wi-Fi 自动续签。
 
+### 导出未签名 `.ipa` 安装包（用于 SideStore / AltStore / TrollStore）
+
+- **方式 A（直接下载 GitHub Release）**：推送日期标签（如 `20270102`）或在 GitHub Actions 手动运行 `多端自动构建与发布 Release` 工作流，直接下载产物 `JMusic-*-ios-unsigned.ipa`。
+- **方式 B（Mac 本地一键打包）**：
+  ```bash
+  ./scripts/build_ios_ipa.sh
+  ```
+  产物将输出到 `build/ios/ipa/JMusic-<日期>-ios-unsigned.ipa`。
+
 ---
 
 ## 三、在 iPhone 上导入与播放音乐

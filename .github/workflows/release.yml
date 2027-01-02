@@ -1,0 +1,371 @@
+name: 多端自动构建与发布 Release
+
+on:
+  # 推送日期标签（如 20270102 / 20270102-2）或 v* 标签时自动构建四端并发布 GitHub Release
+  push:
+    tags:
+      - '20*'
+      - 'v*'
+  # 支持在 GitHub Actions 页面手动触发，可自由选择平台与是否发布 Release
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '发布日期/版本号（如 20270102；留空则仅打包上传为 Artifact 不创建 Release）'
+        required: false
+        default: ''
+        type: string
+      build_android:
+        description: '构建 Android (.apk)'
+        required: false
+        default: true
+        type: boolean
+      build_windows:
+        description: '构建 Windows (.zip)'
+        required: false
+        default: true
+        type: boolean
+      build_macos:
+        description: '构建 macOS (.dmg)'
+        required: false
+        default: true
+        type: boolean
+      build_ios:
+        description: '构建 iOS 未签名包 (.ipa)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: '3.41.2'
+
+jobs:
+  # ─── 0. 解析本次构建元数据（日期/版本号、build-name/build-number 与平台开关） ───
+  prepare:
+    name: 准备构建参数
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build_name: ${{ steps.meta.outputs.build_name }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      win_build_number: ${{ steps.meta.outputs.win_build_number }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+      build_android: ${{ steps.meta.outputs.build_android }}
+      build_windows: ${{ steps.meta.outputs.build_windows }}
+      build_macos: ${{ steps.meta.outputs.build_macos }}
+      build_ios: ${{ steps.meta.outputs.build_ios }}
+    steps:
+      - name: 计算版本号与平台开关
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "build_android=true" >> "$GITHUB_OUTPUT"
+            echo "build_windows=true" >> "$GITHUB_OUTPUT"
+            echo "build_macos=true" >> "$GITHUB_OUTPUT"
+            echo "build_ios=true" >> "$GITHUB_OUTPUT"
+          else
+            TAG="${{ inputs.release_tag }}"
+            if [[ -n "$TAG" ]]; then
+              VERSION="${TAG}"
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+            else
+              VERSION="$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+            fi
+            echo "build_android=${{ inputs.build_android }}" >> "$GITHUB_OUTPUT"
+            echo "build_windows=${{ inputs.build_windows }}" >> "$GITHUB_OUTPUT"
+            echo "build_macos=${{ inputs.build_macos }}" >> "$GITHUB_OUTPUT"
+            echo "build_ios=${{ inputs.build_ios }}" >> "$GITHUB_OUTPUT"
+          fi
+
+          # 将日期标签（如 20270102 或 20270102-2）转为各平台合法的 build-name 与单调递增 build-number
+          if [[ "$VERSION" =~ ^([0-9]{4})([0-9]{2})([0-9]{2})(-([0-9]+))?$ ]]; then
+            Y="${BASH_REMATCH[1]}"
+            M=$((10#${BASH_REMATCH[2]}))
+            D=$((10#${BASH_REMATCH[3]}))
+            SEQ="${BASH_REMATCH[5]:-1}"
+            BUILD_NAME="${Y}.${M}.${D}"
+            # 固定 8 位 YYMMDDNN，保证跨天与同天重发都严格单调递增且远低于 32 位上限
+            BUILD_NUMBER="$(printf '%s%02d%02d%02d' "${Y:2:2}" "$M" "$D" "$SEQ")"
+            # Windows 资源版本号每段上限为 65535，使用当日序号即可
+            WIN_BUILD_NUMBER="${SEQ}"
+          elif [[ "$VERSION" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            BUILD_NAME="${BASH_REMATCH[1]}"
+            BUILD_NUMBER="$(date -u +%y%m%d)01"
+            WIN_BUILD_NUMBER="1"
+          else
+            BUILD_NAME="$(date -u +%Y.%-m.%-d)"
+            BUILD_NUMBER="$(date -u +%y%m%d)01"
+            WIN_BUILD_NUMBER="1"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_name=${BUILD_NAME}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "win_build_number=${WIN_BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved: version=${VERSION}, build_name=${BUILD_NAME}, build_number=${BUILD_NUMBER}, win_build_number=${WIN_BUILD_NUMBER}"
+
+  # ─── 1. Android APK 构建 ──────────────────────────────────────────────
+  build-android:
+    name: 构建 Android (.apk)
+    needs: prepare
+    if: needs.prepare.outputs.build_android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 配置 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: 配置 Rust 及 Android 编译目标
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: 缓存 Rust 编译依赖
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: 获取 Flutter 依赖
+        run: flutter pub get
+
+      - name: 构建 Android Release APK（通用包 + arm64-v8a 分架构精简包）
+        run: |
+          flutter build apk --release \
+            --build-name="${{ needs.prepare.outputs.build_name }}" \
+            --build-number="${{ needs.prepare.outputs.build_number }}"
+          flutter build apk --release --split-per-abi \
+            --build-name="${{ needs.prepare.outputs.build_name }}" \
+            --build-number="${{ needs.prepare.outputs.build_number }}"
+
+      - name: 整理 Android 产物
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p dist-android
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-android/JMusic-${VERSION}-android-universal.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android/JMusic-${VERSION}-android-arm64-v8a.apk"
+          ls -lh dist-android/
+
+      - name: 上传 Android 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-android
+          path: dist-android/*
+
+  # ─── 2. Windows 桌面包构建 ─────────────────────────────────────────────
+  build-windows:
+    name: 构建 Windows (.zip)
+    needs: prepare
+    if: needs.prepare.outputs.build_windows == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: 配置 Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: 缓存 Rust 编译依赖
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: 获取 Flutter 依赖并构建 Windows Release
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+          flutter build windows --release `
+            --build-name="${{ needs.prepare.outputs.build_name }}" `
+            --build-number="${{ needs.prepare.outputs.win_build_number }}"
+
+      - name: 打包 Windows 便携版 ZIP
+        shell: pwsh
+        run: |
+          $version = "${{ needs.prepare.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path "dist-windows" | Out-Null
+          $zipPath = "dist-windows/JMusic-$version-windows-x64.zip"
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath $zipPath -Force
+          Get-Item $zipPath
+
+      - name: 上传 Windows 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist-windows/*
+
+  # ─── 3. macOS 桌面镜像构建 ─────────────────────────────────────────────
+  build-macos:
+    name: 构建 macOS (.dmg)
+    needs: prepare
+    if: needs.prepare.outputs.build_macos == 'true'
+    runs-on: macos-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: 配置 Rust (Apple Silicon + Intel 通用二进制)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: 缓存 Rust 编译依赖
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: 获取依赖并构建 macOS Release
+        run: |
+          flutter config --enable-macos-desktop
+          flutter pub get
+          flutter build macos --release \
+            --build-name="${{ needs.prepare.outputs.build_name }}" \
+            --build-number="${{ needs.prepare.outputs.build_number }}"
+
+      - name: 制作 macOS DMG 安装镜像
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p dist-macos dmg-stage
+          cp -R "build/macos/Build/Products/Release/JMusic.app" dmg-stage/
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create \
+            -volname "JMusic ${VERSION}" \
+            -srcfolder dmg-stage \
+            -ov -format UDZO \
+            "dist-macos/JMusic-${VERSION}-macos-universal.dmg"
+          ls -lh dist-macos/
+
+      - name: 上传 macOS 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist-macos/*
+
+  # ─── 4. iOS 未签名 IPA 构建（供 SideStore / AltStore / TrollStore 自签安装） ─
+  build-ios:
+    name: 构建 iOS (.ipa)
+    needs: prepare
+    if: needs.prepare.outputs.build_ios == 'true'
+    runs-on: macos-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: 配置 Rust (iOS 真机 arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: 缓存 Rust 编译依赖
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: 安装 CocoaPods 依赖并构建未签名 iOS App
+        run: |
+          flutter pub get
+          (cd ios && pod install)
+          flutter build ios --release --no-codesign \
+            --build-name="${{ needs.prepare.outputs.build_name }}" \
+            --build-number="${{ needs.prepare.outputs.build_number }}"
+
+      - name: 打包标准未签名 IPA
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p dist-ios ipa-stage/Payload
+          cp -R build/ios/iphoneos/Runner.app ipa-stage/Payload/
+          (cd ipa-stage && zip -qry "../dist-ios/JMusic-${VERSION}-ios-unsigned.ipa" Payload)
+          ls -lh dist-ios/
+
+      - name: 上传 iOS 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-ios
+          path: dist-ios/*
+
+  # ─── 5. 汇总所有平台产物并自动发布 GitHub Release ───────────────────────
+  publish-release:
+    name: 发布 GitHub Release
+    needs: [prepare, build-android, build-windows, build-macos, build-ios]
+    # 即使部分可选平台被手动跳过，只要至少一个平台成功且无任何平台失败/取消，就汇总发布 Release
+    if: |
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.should_release == 'true' &&
+      (needs.build-android.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-ios.result == 'success') &&
+      needs.build-android.result != 'failure' && needs.build-android.result != 'cancelled' &&
+      needs.build-windows.result != 'failure' && needs.build-windows.result != 'cancelled' &&
+      needs.build-macos.result != 'failure' && needs.build-macos.result != 'cancelled' &&
+      needs.build-ios.result != 'failure' && needs.build-ios.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 下载全部平台构建产物
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: 生成 SHA256 校验文件
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: 创建或更新 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.version }}
+          name: JMusic ${{ needs.prepare.outputs.version }}
+          generate_release_notes: true
+          body: |
+            ## 📦 多平台安装包说明
+
+            - **macOS (`*-macos-universal.dmg`)**：支持 Apple Silicon 与 Intel，拖入「应用程序」即可使用；若系统提示「已损坏/无法验证开发者」，在终端执行 `xattr -cr /Applications/JMusic.app` 即可正常打开。
+            - **Windows (`*-windows-x64.zip`)**：绿色便携包，解压后双击 `jmusic.exe` 运行。
+            - **Android (`*-android-arm64-v8a.apk` / `*-android-universal.apk`)**：现代安卓手机推荐下载体积更小的 `arm64-v8a` 版本，兼容性不确定时选择 `universal` 全架构包。
+            - **iOS (`*-ios-unsigned.ipa`)**：未签名 IPA 安装包，可使用免费 Apple ID 通过 **SideStore / AltStore** 或 **TrollStore** 安装到 iPhone（详见仓库内 `docs/IOS_INSTALL.md`）。
+
+            > 所有安装包均附带 `SHA256SUMS.txt` 用于完整性校验。
+          files: release-assets/*
